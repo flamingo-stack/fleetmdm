@@ -113,12 +113,13 @@ func openframeWindowsMDMPinnedContext(ctx context.Context) context.Context {
 // (OpenframeMDMWindowsPrepareEnrollment).
 func (svc *Service) openframeDeleteWindowsDeviceOnReenrollment(ctx context.Context, secTokenMsg *fleet.RequestSecurityToken, mdmDeviceHWID string) error {
 	teamID := openframeWindowsMDMEnrollTeamID(ctx)
+	hostUUID, _ := ctx.Value(openframeWindowsMDMEnrollHostCtxKey{}).(string)
 	if teamID == nil {
-		return svc.openframeFailLostWindowsWipes(ctx, fleet.OpenframeWindowsWipeFilter{MDMHardwareID: mdmDeviceHWID}, func() error {
+		lost := fleet.OpenframeWindowsWipeFilter{MDMHardwareID: mdmDeviceHWID, HostUUID: hostUUID}
+		return svc.openframeFailLostWindowsWipes(ctx, lost, func() error {
 			return svc.ds.MDMWindowsDeleteEnrolledDeviceOnReenrollment(ctx, mdmDeviceHWID)
 		})
 	}
-	hostUUID, _ := ctx.Value(openframeWindowsMDMEnrollHostCtxKey{}).(string)
 	deviceID, err := GetContextItem(secTokenMsg, syncml.ReqSecTokenContextItemDeviceID)
 	if err != nil {
 		return err
@@ -132,9 +133,9 @@ func (svc *Service) openframeDeleteWindowsDeviceOnReenrollment(ctx context.Conte
 // openframeWindowsMDMEnrollContext names the tenant of the host enrolling with this orbit node key.
 // Shared mode enrolls only through the agent (programmatic enrollment): another enrollment type
 // carries no host, so its tenant is unknown.
-func (svc *Service) openframeWindowsMDMEnrollContext(ctx context.Context, orbitNodeKey string, enrollType fleet.WindowsMDMEnrollType, shared bool) (context.Context, error) {
+func (svc *Service) openframeWindowsMDMEnrollContext(ctx context.Context, orbitNodeKey, hostUUID string, enrollType fleet.WindowsMDMEnrollType, shared bool) (context.Context, error) {
 	if !shared {
-		return ctx, nil
+		return context.WithValue(ctx, openframeWindowsMDMEnrollHostCtxKey{}, hostUUID), nil
 	}
 	if enrollType != fleet.WindowsMDMEnrollTypeProgrammatic {
 		return ctx, ctxerr.New(ctx, "Windows MDM enrolls only through the agent in shared mode")

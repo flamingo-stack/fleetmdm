@@ -3,7 +3,8 @@
 Upstream's Free `WipeHost` wipes only Android hosts. The fork's also wipes Windows hosts, over Windows
 MDM (`POST /api/_version_/fleet/hosts/{id}/wipe`, `server/service/scripts.go`,
 `server/service/openframe_windows_wipe.go`). Other platforms still answer 402, and a RemoteWipe custom
-command (`SyncMLCmd.IsPremium`) still needs Premium.
+command (`SyncMLCmd.IsPremium`) still needs Premium, and is refused in OpenFrame mode, where a wipe goes only
+through the host's wipe action and its checks.
 
 Only in OpenFrame mode (`FLEET_OPENFRAME_MODE`) or shared mode; otherwise Windows answers 402 as upstream.
 
@@ -21,7 +22,8 @@ Only in OpenFrame mode (`FLEET_OPENFRAME_MODE`) or shared mode; otherwise Window
 The command is resolved by hardware uuid, so `WipeHostViaWindowsMDM` first locks the host's enrollment and,
 in the same transaction (`server/datastore/mysql/openframe_windows_wipe.go`), refuses:
 
-- an empty uuid, or one another host has, of the same tenant (a cloned machine) or of another (the machine may
+- an empty uuid, or one another host has, of the same tenant (a cloned machine, or a host left from a reinstall
+  that came back as a new host: delete it) or of another (the machine may
   have moved there: its old host and MDM enrollment stay until the old tenant deletes the host). A tenant that
   knows another's hardware uuid can so block its wipe; a wipe can't be undone (422);
 - a uuid with more than one MDM enrollment in the tenant: two machines share it. MDM has to be turned off on
@@ -58,7 +60,8 @@ mode they are recorded pinned to the device's tenant; unpinned, the CDC consumer
   (`openframeClearHostMDMActionsOnReenroll`).
 - MDM re-enrollment or unenrollment: an unanswered wipe is lost with the enrollment and recorded as `failed_wipe`
   (`openframeFailLostWindowsWipes`), also when the device comes back with a new hardware id. A refused enrollment
-  ends no wipe. A device that was reset but never answered is recorded as failed, too.
+  ends no wipe. A device that was reset but never answered is recorded as failed, too, and so is one whose answer
+  arrives in the moment its enrollment is removed.
 - Host deletion cancels its wipe: it is not sent any more. Nothing is recorded, as the host is gone. A lost laptop
   has to keep its host until it is wiped.
 

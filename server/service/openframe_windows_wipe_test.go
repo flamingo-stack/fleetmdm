@@ -10,10 +10,12 @@ import (
 	"testing"
 
 	activity_api "github.com/fleetdm/fleet/v4/server/activity/api"
+	"github.com/fleetdm/fleet/v4/server/contexts/license"
 	"github.com/fleetdm/fleet/v4/server/contexts/viewer"
 	"github.com/fleetdm/fleet/v4/server/fleet"
 	"github.com/fleetdm/fleet/v4/server/mdm/microsoft/syncml"
 	"github.com/fleetdm/fleet/v4/server/mock"
+	"github.com/fleetdm/fleet/v4/server/test"
 	"github.com/stretchr/testify/require"
 )
 
@@ -445,7 +447,7 @@ func TestOpenframeWindowsWipesLostWithEnrollment(t *testing.T) {
 		{name: "re-enrollment, shared mode", openframe: true, shared: true, wantFailed: true,
 			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1", HostUUID: "uuid-b", TeamID: &teamID}},
 		{name: "re-enrollment, single tenant", openframe: true, wantFailed: true,
-			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1"}},
+			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1", HostUUID: "uuid-b"}},
 		{name: "unenrollment", openframe: true, shared: true, unenroll: true, wantFailed: true,
 			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMDeviceID: "dev-1"}},
 		{name: "refused re-enrollment ends no wipe", openframe: true, shared: true, removeErr: boom, wantErr: boom,
@@ -470,6 +472,10 @@ func TestOpenframeWindowsWipesLostWithEnrollment(t *testing.T) {
 			}
 			if tc.shared {
 				ctx = context.WithValue(openframeWithWindowsMDMTeam(ctx, teamID), openframeWindowsMDMEnrollHostCtxKey{}, "uuid-b")
+			} else {
+				var err error
+				ctx, err = svcImpl.openframeWindowsMDMEnrollContext(ctx, "node", "uuid-b", fleet.WindowsMDMEnrollTypeProgrammatic, false)
+				require.NoError(t, err)
 			}
 
 			var removed bool
@@ -520,4 +526,27 @@ func TestOpenframeWindowsWipesLostWithEnrollment(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOpenframeWindowsWipeCustomCommandRefused(t *testing.T) {
+	ds := new(mock.Store)
+	svc, ctx := newTestService(t, ds, nil, nil)
+	svcImpl := svc.(validationMiddleware).Service.(*Service)
+	ds.MDMWindowsInsertCommandForHostsFunc = func(context.Context, []string, *fleet.MDMWindowsCommand) error { return nil }
+	command := func(locURI string) []byte {
+		return []byte(`<Exec><CmdID>1</CmdID><Item><Target><LocURI>` + locURI + `</LocURI></Target></Item></Exec>`)
+	}
+	ctx = license.NewContext(test.UserContext(ctx, test.UserAdmin), &fleet.LicenseInfo{Tier: fleet.TierPremium})
+	openframe := fleet.NewOpenframeModeContext(ctx)
+
+	_, err := svcImpl.enqueueMicrosoftMDMCommand(openframe, command("./Device/Vendor/MSFT/RemoteWipe/doWipe"), []string{"uuid"})
+	var invalid *fleet.InvalidArgumentError
+	require.ErrorAs(t, err, &invalid)
+	require.ErrorContains(t, err, "wipe action")
+	require.False(t, ds.MDMWindowsInsertCommandForHostsFuncInvoked)
+
+	_, err = svcImpl.enqueueMicrosoftMDMCommand(openframe, command("./FooBar"), []string{"uuid"})
+	require.NoError(t, err)
+	_, err = svcImpl.enqueueMicrosoftMDMCommand(ctx, command("./Device/Vendor/MSFT/RemoteWipe/doWipe"), []string{"uuid"})
+	require.NoError(t, err, "outside OpenFrame mode as upstream")
 }

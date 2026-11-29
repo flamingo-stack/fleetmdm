@@ -22,7 +22,7 @@ func openframeWindowsWipeEnabled(ctx context.Context) bool {
 
 var (
 	errOpenframeWipeNotOneDevice = fleet.NewInvalidArgumentError("host_id",
-		"Can't wipe the host because its hardware UUID doesn't identify one device.")
+		"Can't wipe the host because its hardware UUID doesn't identify one device. Delete a duplicate host, e.g. one left from a reinstall, or turn off MDM on the other device with this UUID.")
 	errOpenframeWipeNoMDM = fleet.NewInvalidArgumentError("host_id",
 		"Can't wipe the host because it doesn't have MDM turned on.")
 	errOpenframeWipePending = fleet.NewInvalidArgumentError("host_id",
@@ -154,8 +154,8 @@ func (ds *Datastore) OpenframePendingWindowsWipes(ctx context.Context, filter fl
 	if filter.MDMHardwareID != "" {
 		conds, args = append(conds, `e.mdm_hardware_id = ?`), append(args, filter.MDMHardwareID)
 	}
-	if filter.HostUUID != "" && filter.TeamID != nil {
-		conds, args = append(conds, `(e.host_uuid = ? AND e.team_id = ?)`), append(args, filter.HostUUID, *filter.TeamID)
+	if filter.HostUUID != "" {
+		conds, args = append(conds, `(e.host_uuid = ? AND e.team_id <=> ?)`), append(args, filter.HostUUID, filter.TeamID)
 	}
 	if len(conds) == 0 {
 		return nil, nil
@@ -202,10 +202,13 @@ func (ds *Datastore) OpenframeCheckWindowsWipeDelivery(ctx context.Context, enro
 			send = true
 			return nil
 		}
-		if _, err := ds.openframeCancelWindowsWipe(ctx, tx, wipe); err != nil {
+		dropped, err := ds.openframeCancelWindowsWipe(ctx, tx, wipe)
+		if err != nil {
 			return err
 		}
-		canceled = &wipe
+		if dropped {
+			canceled = &wipe
+		}
 		return nil
 	})
 	if err != nil {
@@ -231,42 +234,70 @@ func (ds *Datastore) OpenframeCancelWindowsWipe(ctx context.Context, wipe fleet.
 }
 
 func (ds *Datastore) openframeCancelWindowsWipe(ctx context.Context, tx sqlx.ExtContext, wipe fleet.OpenframeWindowsWipe) (bool, error) {
-	var answered bool
-	if err := sqlx.GetContext(ctx, tx, &answered,
-		`SELECT EXISTS (SELECT 1 FROM windows_mdm_command_results WHERE command_uuid = ?)`, wipe.CommandUUID); err != nil {
-		return false, ctxerr.Wrap(ctx, err, "check that a wipe is not answered")
+	var enrolled uint
+	err := sqlx.GetContext(ctx, tx, &enrolled, `SELECT id FROM mdm_windows_enrollments WHERE id = ? FOR UPDATE`, wipe.EnrollmentID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, ctxerr.Wrap(ctx, err, "lock the Windows MDM enrollment of a wipe to cancel")
 	}
-	if answered {
-		return false, nil
+	if enrolled == 0 {
+		// The queue and the results went with the enrollment. A host that no longer has the wipe recorded had it answered.
+		var wipeRef string
+		switch err := sqlx.GetContext(ctx, tx, &wipeRef,
+			`SELECT COALESCE(wipe_ref, '') FROM host_mdm_actions WHERE host_id = ? FOR UPDATE`, wipe.HostID); {
+		case errors.Is(err, sql.ErrNoRows):
+			return true, nil
+		case err != nil:
+			return false, ctxerr.Wrap(ctx, err, "load a canceled wipe")
+		case wipeRef != wipe.CommandUUID:
+			return false, nil
+		}
+		return true, openframeClearCanceledWindowsWipe(ctx, tx, wipe)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM windows_mdm_command_queue WHERE enrollment_id = ? AND command_uuid = ?`,
-		wipe.EnrollmentID, wipe.CommandUUID); err != nil {
+
+	res, err := tx.ExecContext(ctx, `DELETE FROM windows_mdm_command_queue WHERE enrollment_id = ? AND command_uuid = ? AND acked_at IS NULL`,
+		wipe.EnrollmentID, wipe.CommandUUID)
+	if err != nil {
 		return false, ctxerr.Wrap(ctx, err, "dequeue a canceled wipe")
 	}
-	if wipe.HostID != 0 {
-		if _, err := tx.ExecContext(ctx, `UPDATE host_mdm_actions SET wipe_ref = NULL WHERE host_id = ? AND wipe_ref = ?`,
-			wipe.HostID, wipe.CommandUUID); err != nil {
-			return false, ctxerr.Wrap(ctx, err, "clear a canceled wipe")
-		}
+	if dequeued, err := res.RowsAffected(); err != nil || dequeued == 0 {
+		return false, ctxerr.Wrap(ctx, err, "dequeue a canceled wipe: rows affected")
+	}
+	if err := openframeClearCanceledWindowsWipe(ctx, tx, wipe); err != nil {
+		return false, err
 	}
 	return true, ds.recomputeMDMWindowsHasPendingCommandsByEnrollmentIDs(ctx, tx, []uint{wipe.EnrollmentID})
+}
+
+func openframeClearCanceledWindowsWipe(ctx context.Context, tx sqlx.ExtContext, wipe fleet.OpenframeWindowsWipe) error {
+	if wipe.HostID == 0 {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE host_mdm_actions SET wipe_ref = NULL WHERE host_id = ? AND wipe_ref = ?`,
+		wipe.HostID, wipe.CommandUUID)
+	return ctxerr.Wrap(ctx, err, "clear a canceled wipe")
 }
 
 // openframeClearHostMDMActionsOnReenroll clears a re-enrolled host's lock and wipe state as upstream, except, in
 // OpenFrame mode, a wipe the device has not answered yet: it is still queued for the device's MDM enrollment.
 // The host's platform is the first known one: a machine reimaged to another OS keeps nothing. The wipe is looked
-// for with a plain read: a locking one would hold the command queue during an enrollment.
+// for with a plain read, as a locking one would hold the command queue during an enrollment; one requested since the
+// enrollment's snapshot doesn't match the state that was read, so it is kept, too.
 func (ds *Datastore) openframeClearHostMDMActionsOnReenroll(ctx context.Context, tx sqlx.ExtContext, hostID uint, platforms ...string) error {
-	var pending bool
-	if openframeWindowsWipeEnabled(ctx) && cmp.Or(platforms...) == "windows" {
-		if err := sqlx.GetContext(ctx, tx, &pending, `SELECT EXISTS (SELECT 1 FROM host_mdm_actions hma
-			JOIN windows_mdm_command_queue q ON q.command_uuid = hma.wipe_ref AND q.acked_at IS NULL
-			WHERE hma.host_id = ?)`, hostID); err != nil {
-			return err
-		}
-	}
-	if !pending {
+	if !openframeWindowsWipeEnabled(ctx) || cmp.Or(platforms...) != "windows" {
 		_, err := tx.ExecContext(ctx, `DELETE FROM host_mdm_actions WHERE host_id = ?`, hostID)
+		return err
+	}
+	var state struct {
+		WipeRef *string `db:"wipe_ref"`
+		Pending bool    `db:"pending"`
+	}
+	if err := sqlx.GetContext(ctx, tx, &state, `SELECT hma.wipe_ref, EXISTS (SELECT 1 FROM windows_mdm_command_queue q
+			WHERE q.command_uuid = hma.wipe_ref AND q.acked_at IS NULL) AS pending
+		FROM host_mdm_actions hma WHERE hma.host_id = ?`, hostID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if !state.Pending {
+		_, err := tx.ExecContext(ctx, `DELETE FROM host_mdm_actions WHERE host_id = ? AND wipe_ref <=> ?`, hostID, state.WipeRef)
 		return err
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE host_mdm_actions

@@ -501,3 +501,112 @@ func TestOpenframeWindowsWipeResultNamesItsHost(t *testing.T) {
 	require.Equal(t, h.ID, result.WipeSucceeded.OpenframeWipe.HostID)
 	require.Equal(t, "named", result.WipeSucceeded.OpenframeWipe.Host().DisplayName())
 }
+
+func TestOpenframeWindowsWipeRequestedDuringReenroll(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	ctx := openframeWipeCtx(t.Context(), f.teamA.ID)
+	h := f.host(t, "during", "uuid-during", f.teamA.ID)
+	f.enroll(t, "hw-during", "dev-during", h.UUID, &f.teamA.ID)
+
+	var cmdUUID string
+	require.NoError(t, f.ds.withTx(ctx, func(tx sqlx.ExtContext) error {
+		var n int
+		if err := sqlx.GetContext(ctx, tx, &n, `SELECT COUNT(*) FROM host_mdm_actions`); err != nil {
+			return err
+		}
+		var err error
+		cmdUUID, err = f.wipe(ctx, h)
+		if err != nil {
+			return err
+		}
+		return f.ds.openframeClearHostMDMActionsOnReenroll(ctx, tx, h.ID, "windows")
+	}))
+	f.requireWipe(t, ctx, h, fleet.DeviceStatusUnlocked, fleet.PendingActionWipe)
+	send, canceled, err := f.ds.OpenframeCheckWindowsWipeDelivery(ctx, f.enrollmentID(t, "hw-during"), cmdUUID)
+	require.NoError(t, err)
+	require.True(t, send)
+	require.Nil(t, canceled)
+}
+
+func TestOpenframeWindowsWipeCancelAnswered(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	ctx, shared := openframeWipeCtx(t.Context(), f.teamA.ID), openframeSharedCtx(t.Context())
+	cases := []struct {
+		name     string
+		answer   string
+		unenroll bool
+		canceled bool
+	}{
+		{name: "unanswered", canceled: true},
+		{name: "unanswered, enrollment gone", unenroll: true, canceled: true},
+		{name: "done", answer: "200"},
+		{name: "failed", answer: "500"},
+		{name: "failed, enrollment gone", answer: "500", unenroll: true},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			id := fmt.Sprint(i)
+			h := f.host(t, "ca-"+id, "uuid-ca-"+id, f.teamA.ID)
+			f.enroll(t, "hw-ca-"+id, "dev-ca-"+id, h.UUID, &f.teamA.ID)
+			cmdUUID, err := f.wipe(ctx, h)
+			require.NoError(t, err)
+			wipes, err := f.ds.OpenframePendingWindowsWipes(shared, fleet.OpenframeWindowsWipeFilter{MDMDeviceID: "dev-ca-" + id})
+			require.NoError(t, err)
+			require.Len(t, wipes, 1)
+			if tc.answer != "" {
+				f.deviceAnswers(t, "dev-ca-"+id, cmdUUID, tc.answer)
+			}
+			if tc.unenroll {
+				require.NoError(t, f.ds.MDMWindowsDeleteEnrolledDeviceWithDeviceID(shared, "dev-ca-"+id))
+			}
+			canceled, err := f.ds.OpenframeCancelWindowsWipe(shared, wipes[0])
+			require.NoError(t, err)
+			require.Equal(t, tc.canceled, canceled)
+			if tc.answer == "200" {
+				f.requireWipe(t, ctx, h, fleet.DeviceStatusWiped, fleet.PendingActionNone)
+				require.Equal(t, 1, f.count(t, `SELECT COUNT(*) FROM windows_mdm_command_queue WHERE command_uuid = ?`, cmdUUID), "an answered command stays for its history")
+			} else {
+				require.Zero(t, f.count(t, `SELECT COUNT(*) FROM host_mdm_actions WHERE wipe_ref = ?`, cmdUUID))
+			}
+		})
+	}
+}
+
+func TestOpenframeWindowsWipeSingleTenant(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	ctx := fleet.NewOpenframeModeContext(t.Context())
+	h := f.host(t, "st", "uuid-st", f.teamA.ID)
+	f.enroll(t, "hw-st", "dev-st", h.UUID, nil)
+	enrollmentID := f.enrollmentID(t, "hw-st")
+
+	clone := f.host(t, "st-clone", h.UUID, f.teamB.ID)
+	_, err := f.wipe(ctx, h)
+	require.ErrorContains(t, err, "doesn't identify one device")
+	f.setUUID(t, clone, "uuid-st-clone")
+
+	cmdUUID, err := f.wipe(ctx, h)
+	require.NoError(t, err)
+	_, err = f.wipe(ctx, h)
+	require.ErrorContains(t, err, "pending wipe")
+	send, canceled, err := f.ds.OpenframeCheckWindowsWipeDelivery(ctx, enrollmentID, cmdUUID)
+	require.NoError(t, err)
+	require.True(t, send)
+	require.Nil(t, canceled)
+
+	wipes, err := f.ds.OpenframePendingWindowsWipes(ctx, fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-st-new", HostUUID: h.UUID})
+	require.NoError(t, err)
+	require.Len(t, wipes, 1, "a new hardware id finds the wipe by the host uuid")
+	require.Nil(t, wipes[0].TeamID)
+	ok, err := f.ds.OpenframeCancelWindowsWipe(ctx, wipes[0])
+	require.NoError(t, err)
+	require.True(t, ok)
+	f.requireWipe(t, ctx, h, fleet.DeviceStatusUnlocked, fleet.PendingActionNone)
+
+	cmdUUID, err = f.wipe(ctx, h)
+	require.NoError(t, err)
+	f.seed(t, "hw-st-2", "dev-st-2", h.UUID, nil)
+	send, canceled, err = f.ds.OpenframeCheckWindowsWipeDelivery(ctx, enrollmentID, cmdUUID)
+	require.NoError(t, err)
+	require.False(t, send)
+	require.Equal(t, h.ID, canceled.HostID)
+}

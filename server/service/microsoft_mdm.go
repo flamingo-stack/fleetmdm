@@ -1278,7 +1278,7 @@ func (svc *Service) GetMDMWindowsEnrollResponse(ctx context.Context, secTokenMsg
 	}
 
 	// >>> OPENFRAME(windows-mdm-tenant): the enrolling host's tenant gives the WSTEP pair and the management URL
-	ctx, err = svc.openframeWindowsMDMEnrollContext(ctx, userID, enrollType, fleet.IsOpenframeSharedMode())
+	ctx, err = svc.openframeWindowsMDMEnrollContext(ctx, userID, hostUUID, enrollType, fleet.IsOpenframeSharedMode())
 	if err != nil {
 		return nil, ctxerr.Wrap(ctx, err, "Windows MDM enrollment tenant")
 	}

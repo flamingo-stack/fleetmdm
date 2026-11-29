@@ -717,6 +717,12 @@ func (svc *Service) enqueueMicrosoftMDMCommand(ctx context.Context, rawXMLCmd []
 		}
 	}
 
+	// >>> OPENFRAME(windows-wipe): a wipe goes only through the host's wipe action, with its checks — openframe/docs/windows-wipe.md
+	if fleet.OpenframeWindowsWipeEnabled(ctx) && fleet.OpenframeIsWindowsWipe(cmdMsg.GetTargetURI()) {
+		return nil, ctxerr.Wrap(ctx, fleet.NewInvalidArgumentError("command", "Wipe a Windows host with its wipe action, not a custom command."))
+	}
+	// <<< OPENFRAME(windows-wipe)
+
 	winCmd := &fleet.MDMWindowsCommand{
 		// TODO: using the provided ID to mimic Apple, but seems better if
 		// we're full in control of it, what we should do?
