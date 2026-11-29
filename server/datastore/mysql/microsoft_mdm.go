@@ -1095,6 +1095,12 @@ ON DUPLICATE KEY UPDATE
 		// if we received a Wipe command result, update the host's status
 		if wipeCmdUUID != "" {
 			wipeSucceeded := strings.HasPrefix(wipeCmdStatus, "2")
+			// >>> OPENFRAME(windows-wipe): the host the wipe was requested for, not one that only shares its uuid — openframe/docs/windows-wipe.md
+			openframeWipe, err := ds.openframeAnsweredWindowsWipe(ctx, tx, enrolledDevice, wipeCmdUUID)
+			if err != nil {
+				return err
+			}
+			// <<< OPENFRAME(windows-wipe)
 			rowsAffected, err := updateHostLockWipeStatusFromResultAndHostUUID(ctx, tx, enrolledDevice.HostUUID,
 				"wipe_ref", wipeCmdUUID, wipeSucceeded, false,
 			)
@@ -1107,12 +1113,18 @@ ON DUPLICATE KEY UPDATE
 					result = &fleet.MDMWindowsSaveResponseResult{
 						WipeSucceeded: &fleet.MDMWindowsWipeResult{
 							HostUUID: enrolledDevice.HostUUID,
+							// >>> OPENFRAME(windows-wipe)
+							OpenframeWipe: openframeWipe,
+							// <<< OPENFRAME(windows-wipe)
 						},
 					}
 				} else {
 					result = &fleet.MDMWindowsSaveResponseResult{
 						WipeFailed: &fleet.MDMWindowsWipeResult{
 							HostUUID: enrolledDevice.HostUUID,
+							// >>> OPENFRAME(windows-wipe)
+							OpenframeWipe: openframeWipe,
+							// <<< OPENFRAME(windows-wipe)
 						},
 					}
 				}
@@ -2971,9 +2983,15 @@ host_uuid = ? AND profile_name NOT IN(?) AND NOT (operation_type = '%s' AND COAL
 }
 
 func (ds *Datastore) WipeHostViaWindowsMDM(ctx context.Context, host *fleet.Host, cmd *fleet.MDMWindowsCommand) error {
+	// >>> OPENFRAME(windows-wipe): the enrollment to lock before the wipe is queued — openframe/docs/windows-wipe.md
+	openframeEnrollmentID, err := ds.openframeWindowsWipeEnrollment(ctx, host)
+	if err != nil {
+		return err
+	}
+	// <<< OPENFRAME(windows-wipe)
 	return ds.withRetryTxx(ctx, func(tx sqlx.ExtContext) error {
 		// >>> OPENFRAME(windows-wipe): the command is resolved by hardware uuid, so it must name one device — openframe/docs/windows-wipe.md
-		if err := ds.openframeCheckWindowsWipeTarget(ctx, tx, host); err != nil {
+		if err := ds.openframeCheckWindowsWipeTarget(ctx, tx, host, openframeEnrollmentID); err != nil {
 			return err
 		}
 		// <<< OPENFRAME(windows-wipe)

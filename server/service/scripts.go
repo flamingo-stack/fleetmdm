@@ -1306,6 +1306,9 @@ func (svc *Service) WipeHost(ctx context.Context, hostID uint, metadata *fleet.M
 			return ctxerr.Wrap(ctx, err, "validate android wipe request")
 		}
 	case "windows":
+		if !fleet.OpenframeWindowsWipeEnabled(ctx) {
+			return fleet.ErrMissingLicense
+		}
 		if err := svc.openframeValidateWindowsWipe(ctx); err != nil {
 			return ctxerr.Wrap(ctx, err, "validate windows wipe request")
 		}

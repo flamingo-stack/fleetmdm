@@ -910,6 +910,9 @@ type MDMWindowsSaveResponseResult struct {
 
 type MDMWindowsWipeResult struct {
 	HostUUID string
+	// >>> OPENFRAME(windows-wipe): the wipe and the host it was requested for; nil outside OpenFrame mode — openframe/docs/windows-wipe.md
+	OpenframeWipe *OpenframeWindowsWipe
+	// <<< OPENFRAME(windows-wipe)
 }
 
 ///////////////////////////////////////////////////////////////

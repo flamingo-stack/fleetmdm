@@ -1,6 +1,61 @@
-// >>> OPENFRAME(windows-wipe): the activity of a wipe the Windows device accepted — openframe/docs/windows-wipe.md
+// >>> OPENFRAME(windows-wipe): a Windows wipe in OpenFrame mode and the activity of one the device accepted — openframe/docs/windows-wipe.md
 
 package fleet
+
+import (
+	"context"
+	"strings"
+)
+
+// OpenframeWindowsWipeLocURI is the RemoteWipe node of a Windows wipe command, with or without a leading dot.
+const OpenframeWindowsWipeLocURI = "/Device/Vendor/MSFT/RemoteWipe/"
+
+// OpenframeWindowsWipeEnabled reports whether Fleet Free wipes Windows hosts, with the OpenFrame checks of which
+// device a wipe reaches. Shared mode counts as OpenFrame mode: the two are separate settings.
+func OpenframeWindowsWipeEnabled(ctx context.Context) bool {
+	return IsOpenframeModeContext(ctx) || IsOpenframeSharedMode()
+}
+
+func OpenframeIsWindowsWipe(targetLocURI string) bool {
+	return strings.Contains(targetLocURI, OpenframeWindowsWipeLocURI)
+}
+
+// OpenframeWindowsWipe is a wipe queued for a Windows MDM enrollment and the host it was requested for. HostID is zero
+// when no host has it recorded, e.g. the host was deleted.
+type OpenframeWindowsWipe struct {
+	CommandUUID    string `db:"command_uuid"`
+	EnrollmentID   uint   `db:"enrollment_id"`
+	TeamID         *uint  `db:"team_id"`
+	HostID         uint   `db:"host_id"`
+	HostUUID       string `db:"host_uuid"`
+	ComputerName   string `db:"computer_name"`
+	Hostname       string `db:"hostname"`
+	HardwareModel  string `db:"hardware_model"`
+	HardwareSerial string `db:"hardware_serial"`
+	Platform       string `db:"platform"`
+}
+
+func (w OpenframeWindowsWipe) Host() *Host {
+	return &Host{
+		ID:             w.HostID,
+		UUID:           w.HostUUID,
+		TeamID:         w.TeamID,
+		ComputerName:   w.ComputerName,
+		Hostname:       w.Hostname,
+		HardwareModel:  w.HardwareModel,
+		HardwareSerial: w.HardwareSerial,
+		Platform:       w.Platform,
+	}
+}
+
+// OpenframeWindowsWipeFilter selects the unanswered wipes of one MDM enrollment (by the device's MDM device id or
+// hardware id) or, with a team, of every enrollment of the team with the host uuid. Empty fields select nothing.
+type OpenframeWindowsWipeFilter struct {
+	MDMDeviceID   string
+	MDMHardwareID string
+	HostUUID      string
+	TeamID        *uint
+}
 
 type ActivityTypeOpenframeWipeCompletedHost struct {
 	HostID          uint   `json:"host_id"`

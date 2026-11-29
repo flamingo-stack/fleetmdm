@@ -2503,9 +2503,11 @@ func (ds *Datastore) EnrollOrbit(ctx context.Context, opts ...fleet.DatastoreEnr
 			host.ID = enrolledHostInfo.ID
 
 			// clear any host_mdm_actions following re-enrollment here
-			if _, err := tx.ExecContext(ctx, `DELETE FROM host_mdm_actions WHERE host_id = ?`, enrolledHostInfo.ID); err != nil {
+			// >>> OPENFRAME(windows-wipe): a wipe the device hasn't answered stays — openframe/docs/windows-wipe.md
+			if err := ds.openframeClearHostMDMActionsOnReenroll(ctx, tx, enrolledHostInfo.ID, hostInfo.Platform, enrolledHostInfo.Platform); err != nil {
 				return ctxerr.Wrap(ctx, err, "orbit enroll error clearing host_mdm_actions")
 			}
+			// <<< OPENFRAME(windows-wipe)
 
 			// Clear host_mdm table row for this host if switching from Windows to non-Windows(e.g. Ubuntu) platform
 			// so that hosts that get re-imaged with other OS don't show erroneous MDM status
@@ -2720,9 +2722,11 @@ func (ds *Datastore) EnrollOsquery(ctx context.Context, opts ...fleet.DatastoreE
 			}
 
 			// clear any host_mdm_actions following re-enrollment here
-			if _, err := tx.ExecContext(ctx, `DELETE FROM host_mdm_actions WHERE host_id = ?`, enrolledHostInfo.ID); err != nil {
+			// >>> OPENFRAME(windows-wipe): a wipe the device hasn't answered stays — openframe/docs/windows-wipe.md
+			if err := ds.openframeClearHostMDMActionsOnReenroll(ctx, tx, enrolledHostInfo.ID, enrolledHostInfo.Platform); err != nil {
 				return ctxerr.Wrap(ctx, err, "error clearing host_mdm_actions")
 			}
+			// <<< OPENFRAME(windows-wipe)
 
 			refetchRequested := fleet.PlatformSupportsOsquery(enrolledHostInfo.Platform)
 

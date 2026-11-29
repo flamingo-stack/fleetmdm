@@ -12,7 +12,7 @@ import (
 	"github.com/google/uuid"
 )
 
-const openframeWindowsWipeLocURI = "./Device/Vendor/MSFT/RemoteWipe/"
+const openframeWindowsWipeLocURI = "." + fleet.OpenframeWindowsWipeLocURI
 
 func (svc *Service) openframeValidateWindowsWipe(ctx context.Context) error {
 	appCfg, err := svc.ds.AppConfig(ctx)
@@ -53,14 +53,37 @@ func (svc *Service) openframeWipeWindowsHost(ctx context.Context, host *fleet.Ho
 	}), "enqueuing wipe request for windows")
 }
 
+// openframeWindowsWipedHost is the host a wipe result is about: the one the wipe was requested for, or, outside OpenFrame
+// mode, the one with the device's uuid as upstream, read in the device's tenant.
+func (svc *Service) openframeWindowsWipedHost(ctx context.Context, result *fleet.MDMWindowsWipeResult) (*fleet.Host, error) {
+	if result.OpenframeWipe != nil {
+		return result.OpenframeWipe.Host(), nil
+	}
+	return svc.ds.HostByIdentifier(openframeWindowsMDMPinnedContext(ctx), result.HostUUID)
+}
+
+// openframeWindowsWipeActivityContext is the context a wipe's result is recorded with: pinned to the tenant the device
+// enrolled into, so that the activity carries it, and not cancelled with the request, which a device that is resetting
+// drops and does not repeat.
+func openframeWindowsWipeActivityContext(ctx context.Context, teamID *uint) context.Context {
+	if !fleet.OpenframeWindowsWipeEnabled(ctx) {
+		return openframeWindowsMDMPinnedContext(ctx)
+	}
+	ctx = context.WithoutCancel(ctx)
+	if teamID != nil && openframeWindowsMDMEnrollTeamID(ctx) != nil {
+		return fleet.NewOpenframeTeamContext(ctx, *teamID)
+	}
+	return openframeWindowsMDMPinnedContext(ctx)
+}
+
 // openframeRecordWindowsWipeCompleted records, in OpenFrame mode, that the device accepted the wipe: wiped_host
 // is recorded when the wipe is requested. It comes before the cleanup that can fail the request, as the
 // device is already resetting and may not answer again.
 func (svc *Service) openframeRecordWindowsWipeCompleted(ctx context.Context, host *fleet.Host) {
-	if !fleet.IsOpenframeModeContext(ctx) {
+	if !fleet.OpenframeWindowsWipeEnabled(ctx) {
 		return
 	}
-	if err := svc.NewActivity(openframeWindowsMDMPinnedContext(ctx), nil, fleet.ActivityTypeOpenframeWipeCompletedHost{
+	if err := svc.NewActivity(openframeWindowsWipeActivityContext(ctx, host.TeamID), nil, fleet.ActivityTypeOpenframeWipeCompletedHost{
 		HostID:          host.ID,
 		HostDisplayName: host.DisplayName(),
 		HostPlatform:    host.Platform,
@@ -68,6 +91,74 @@ func (svc *Service) openframeRecordWindowsWipeCompleted(ctx context.Context, hos
 		svc.logger.ErrorContext(ctx, "failed to create completed_wipe activity", "host_id", host.ID, "err", err)
 		ctxerr.Handle(ctx, err)
 	}
+}
+
+// openframeRecordWindowsWipeFailed records a wipe that will not happen. Nothing is recorded for one whose host is gone.
+func (svc *Service) openframeRecordWindowsWipeFailed(ctx context.Context, wipe fleet.OpenframeWindowsWipe) {
+	if wipe.HostID == 0 {
+		return
+	}
+	host := wipe.Host()
+	if err := svc.NewActivity(openframeWindowsWipeActivityContext(ctx, wipe.TeamID), nil, fleet.ActivityTypeWipeFailedHost{
+		HostID:          host.ID,
+		HostDisplayName: host.DisplayName(),
+		HostPlatform:    host.Platform,
+	}); err != nil {
+		svc.logger.ErrorContext(ctx, "failed to create failed_wipe activity", "host_id", host.ID, "err", err)
+		ctxerr.Handle(ctx, err)
+	}
+}
+
+// openframeSendableWindowsWipes takes out of the commands to send, in OpenFrame mode, a wipe that may not be sent to the
+// device any more, and records a cancelled one as failed.
+func (svc *Service) openframeSendableWindowsWipes(ctx context.Context, enrollmentID uint, cmds []*fleet.MDMWindowsCommand) ([]*fleet.MDMWindowsCommand, error) {
+	if !fleet.OpenframeWindowsWipeEnabled(ctx) {
+		return cmds, nil
+	}
+	sendable := make([]*fleet.MDMWindowsCommand, 0, len(cmds))
+	for _, cmd := range cmds {
+		if fleet.OpenframeIsWindowsWipe(cmd.TargetLocURI) {
+			send, canceled, err := svc.ds.OpenframeCheckWindowsWipeDelivery(ctx, enrollmentID, cmd.CommandUUID)
+			if err != nil {
+				return nil, ctxerr.Wrap(ctx, err, "check a wipe before it is sent")
+			}
+			if canceled != nil {
+				svc.openframeRecordWindowsWipeFailed(ctx, *canceled)
+			}
+			if !send {
+				continue
+			}
+		}
+		sendable = append(sendable, cmd)
+	}
+	return sendable, nil
+}
+
+// openframeFailLostWindowsWipes runs remove, which ends MDM enrollments, and records, in OpenFrame mode, the unanswered
+// wipes lost with them as failed. Nothing is cancelled when remove fails: a refused enrollment must not end a wipe.
+func (svc *Service) openframeFailLostWindowsWipes(ctx context.Context, filter fleet.OpenframeWindowsWipeFilter, remove func() error) error {
+	if !fleet.OpenframeWindowsWipeEnabled(ctx) {
+		return remove()
+	}
+	lost, err := svc.ds.OpenframePendingWindowsWipes(ctx, filter)
+	if err != nil {
+		return ctxerr.Wrap(ctx, err, "list the wipes of a Windows MDM enrollment")
+	}
+	if err := remove(); err != nil {
+		return err
+	}
+	for _, wipe := range lost {
+		canceled, err := svc.ds.OpenframeCancelWindowsWipe(context.WithoutCancel(ctx), wipe)
+		if err != nil {
+			svc.logger.ErrorContext(ctx, "failed to cancel a wipe lost with its Windows MDM enrollment", "host_id", wipe.HostID, "err", err)
+			ctxerr.Handle(ctx, err)
+			continue
+		}
+		if canceled {
+			svc.openframeRecordWindowsWipeFailed(ctx, wipe)
+		}
+	}
+	return nil
 }
 
 // <<< OPENFRAME(windows-wipe)

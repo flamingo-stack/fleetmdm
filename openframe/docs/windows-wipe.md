@@ -5,6 +5,8 @@ MDM (`POST /api/_version_/fleet/hosts/{id}/wipe`, `server/service/scripts.go`,
 `server/service/openframe_windows_wipe.go`). Other platforms still answer 402, and a RemoteWipe custom
 command (`SyncMLCmd.IsPremium`) still needs Premium.
 
+Only in OpenFrame mode (`FLEET_OPENFRAME_MODE`) or shared mode; otherwise Windows answers 402 as upstream.
+
 ## Request
 
 - The checks are Android's: permission to run MDM commands on the host's team, MDM on for the host (422),
@@ -16,26 +18,49 @@ command (`SyncMLCmd.IsPremium`) still needs Premium.
 
 ## One device
 
-The command is resolved by hardware uuid. In OpenFrame mode `WipeHostViaWindowsMDM` first refuses (422),
-in the same transaction, a host with an empty uuid or one another host of its team shares, and a host
-with no Windows MDM enrollment to queue for (`server/datastore/mysql/openframe_windows_wipe.go`). In
-shared mode the enrollment is the pinned tenant's only, and a host of another tenant with the same uuid
-does not count (`mysql-multitenancy-feature.md`).
+The command is resolved by hardware uuid, so `WipeHostViaWindowsMDM` first locks the host's enrollment and,
+in the same transaction (`server/datastore/mysql/openframe_windows_wipe.go`), refuses:
+
+- an empty uuid, or one another host has, of the same tenant (a cloned machine) or of another (the machine may
+  have moved there: its old host and MDM enrollment stay until the old tenant deletes the host). A tenant that
+  knows another's hardware uuid can so block its wipe; a wipe can't be undone (422);
+- a uuid with more than one MDM enrollment in the tenant: two machines share it. MDM has to be turned off on
+  the one that should not have it (422);
+- no MDM enrollment (422), a wipe already queued (422) or already done (409). Of concurrent requests one is
+  queued: of two wipes answered in one message only one would get its result recorded.
+
+Before it is sent, a wipe is checked again on the primary (`OpenframeCheckWindowsWipeDelivery`, from
+`getPendingMDMCmds`). It is sent only while the device has not answered it, the host it was requested for has it
+recorded and is in the enrollment's tenant, and the uuid still has that one host and one enrollment. Otherwise it
+is cancelled: dequeued, cleared on the host and recorded as `failed_wipe`. It never comes back on its own, e.g.
+when the other tenant deletes its host.
 
 ## Result
 
-As upstream: a 2xx status from the device makes the host wiped and cancels its upcoming activities; any
-other status clears the pending wipe and records `failed_wipe`. A wipe that has reached the device can't
-be cancelled. Re-enrolling the device clears the wiped state.
+As upstream: a 2xx status from the device makes the host wiped and cancels its upcoming activities; any other
+status clears the pending wipe and records `failed_wipe`. A wipe that has reached the device can't be cancelled.
+Re-enrolling the device in MDM clears the wiped state.
 
-Upstream records nothing when the device accepts the wipe. In OpenFrame mode the fork records
-`completed_wipe` (`server/fleet/openframe_windows_wipe.go`), with the same details as `failed_wipe`, before
-the upcoming activities are cancelled. "Completed" means the device accepted the command and is resetting. A
-device that repeats its answer records it again.
+Upstream records nothing when the device accepts the wipe. The fork records `completed_wipe`
+(`server/fleet/openframe_windows_wipe.go`), with the same details as `failed_wipe`, before the upcoming activities
+are cancelled. "Completed" means the device accepted the command and is resetting. A device that repeats its answer
+records it again.
 
-The device's management request is not pinned, and `activity_past.team_id` comes from the pin, so in shared
-mode both `completed_wipe` and `failed_wipe` are recorded pinned to the device's tenant; unpinned, the CDC
-consumer would drop them.
+Both results name the host the wipe was requested for (`MDMWindowsWipeResult.OpenframeWipe`, read in the
+transaction that stores the answer), not one found by uuid, and are recorded even when the device has dropped the
+request. The device's management request is not pinned, and `activity_past.team_id` comes from the pin, so in shared
+mode they are recorded pinned to the device's tenant; unpinned, the CDC consumer would drop them.
+
+## A wipe that will not happen
+
+- Agent re-enrollment (orbit, osquery): upstream clears the host's wipe while the command stays queued, so the
+  device is wiped with nothing recorded. The fork keeps an unanswered wipe of a Windows host
+  (`openframeClearHostMDMActionsOnReenroll`).
+- MDM re-enrollment or unenrollment: an unanswered wipe is lost with the enrollment and recorded as `failed_wipe`
+  (`openframeFailLostWindowsWipes`), also when the device comes back with a new hardware id. A refused enrollment
+  ends no wipe. A device that was reset but never answered is recorded as failed, too.
+- Host deletion cancels its wipe: it is not sent any more. Nothing is recorded, as the host is gone. A lost laptop
+  has to keep its host until it is wiped.
 
 ## Tests
 

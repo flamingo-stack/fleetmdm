@@ -862,6 +862,12 @@ type OpenframeMDMWindowsPrepareEnrollmentFunc func(ctx context.Context, hostUUID
 
 type OpenframeUpdateMDMWindowsEnrollmentHostFunc func(ctx context.Context, hostID uint, mdmDeviceID string) (bool, error)
 
+type OpenframePendingWindowsWipesFunc func(ctx context.Context, filter fleet.OpenframeWindowsWipeFilter) ([]fleet.OpenframeWindowsWipe, error)
+
+type OpenframeCheckWindowsWipeDeliveryFunc func(ctx context.Context, enrollmentID uint, commandUUID string) (bool, *fleet.OpenframeWindowsWipe, error)
+
+type OpenframeCancelWindowsWipeFunc func(ctx context.Context, wipe fleet.OpenframeWindowsWipe) (bool, error)
+
 type OpenframeRefuseSharedHardwareUUIDFunc func(ctx context.Context, hostID uint, hardwareUUID string) error
 
 type UpdateHostFunc func(ctx context.Context, host *fleet.Host) error
@@ -3401,6 +3407,15 @@ type DataStore struct {
 
 	OpenframeUpdateMDMWindowsEnrollmentHostFunc        OpenframeUpdateMDMWindowsEnrollmentHostFunc
 	OpenframeUpdateMDMWindowsEnrollmentHostFuncInvoked bool
+
+	OpenframePendingWindowsWipesFunc        OpenframePendingWindowsWipesFunc
+	OpenframePendingWindowsWipesFuncInvoked bool
+
+	OpenframeCheckWindowsWipeDeliveryFunc        OpenframeCheckWindowsWipeDeliveryFunc
+	OpenframeCheckWindowsWipeDeliveryFuncInvoked bool
+
+	OpenframeCancelWindowsWipeFunc        OpenframeCancelWindowsWipeFunc
+	OpenframeCancelWindowsWipeFuncInvoked bool
 
 	OpenframeRefuseSharedHardwareUUIDFunc        OpenframeRefuseSharedHardwareUUIDFunc
 	OpenframeRefuseSharedHardwareUUIDFuncInvoked bool
@@ -8259,6 +8274,27 @@ func (s *DataStore) OpenframeUpdateMDMWindowsEnrollmentHost(ctx context.Context,
 	s.OpenframeUpdateMDMWindowsEnrollmentHostFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeUpdateMDMWindowsEnrollmentHostFunc(ctx, hostID, mdmDeviceID)
+}
+
+func (s *DataStore) OpenframePendingWindowsWipes(ctx context.Context, filter fleet.OpenframeWindowsWipeFilter) ([]fleet.OpenframeWindowsWipe, error) {
+	s.mu.Lock()
+	s.OpenframePendingWindowsWipesFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframePendingWindowsWipesFunc(ctx, filter)
+}
+
+func (s *DataStore) OpenframeCheckWindowsWipeDelivery(ctx context.Context, enrollmentID uint, commandUUID string) (bool, *fleet.OpenframeWindowsWipe, error) {
+	s.mu.Lock()
+	s.OpenframeCheckWindowsWipeDeliveryFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeCheckWindowsWipeDeliveryFunc(ctx, enrollmentID, commandUUID)
+}
+
+func (s *DataStore) OpenframeCancelWindowsWipe(ctx context.Context, wipe fleet.OpenframeWindowsWipe) (bool, error) {
+	s.mu.Lock()
+	s.OpenframeCancelWindowsWipeFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeCancelWindowsWipeFunc(ctx, wipe)
 }
 
 func (s *DataStore) OpenframeRefuseSharedHardwareUUID(ctx context.Context, hostID uint, hardwareUUID string) error {
