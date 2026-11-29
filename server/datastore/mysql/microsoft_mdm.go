@@ -2972,6 +2972,11 @@ host_uuid = ? AND profile_name NOT IN(?) AND NOT (operation_type = '%s' AND COAL
 
 func (ds *Datastore) WipeHostViaWindowsMDM(ctx context.Context, host *fleet.Host, cmd *fleet.MDMWindowsCommand) error {
 	return ds.withRetryTxx(ctx, func(tx sqlx.ExtContext) error {
+		// >>> OPENFRAME(windows-wipe): the command is resolved by hardware uuid, so it must name one device — openframe/docs/windows-wipe.md
+		if err := ds.openframeCheckWindowsWipeTarget(ctx, tx, host); err != nil {
+			return err
+		}
+		// <<< OPENFRAME(windows-wipe)
 		if err := ds.mdmWindowsInsertCommandForHostsDB(ctx, tx, []string{host.UUID}, cmd); err != nil {
 			return err
 		}

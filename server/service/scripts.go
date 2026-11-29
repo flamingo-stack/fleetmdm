@@ -1276,7 +1276,7 @@ func wipeHostEndpoint(ctx context.Context, request interface{}, svc fleet.Servic
 	return fleet.WipeHostResponse{DeviceStatus: fleet.DeviceStatusUnlocked, PendingAction: fleet.PendingActionWipe}, nil
 }
 
-func (svc *Service) WipeHost(ctx context.Context, hostID uint, _ *fleet.MDMWipeMetadata) error {
+func (svc *Service) WipeHost(ctx context.Context, hostID uint, metadata *fleet.MDMWipeMetadata) error { // OPENFRAME(windows-wipe): metadata gives the Windows wipe type
 	// First ensure the user has access to list hosts, then check the specific
 	// host once team_id is loaded.
 	if err := svc.authz.Authorize(ctx, &fleet.Host{}, fleet.ActionList); err != nil {
@@ -1297,13 +1297,20 @@ func (svc *Service) WipeHost(ctx context.Context, hostID uint, _ *fleet.MDMWipeM
 	// On Fleet Free, Wipe is only available for Android (COBO) hosts. Wipe for macOS, Windows, Linux and iOS/iPadOS
 	// remains a Fleet Premium feature, implemented by the ee WipeHost method which shadows this one on Premium
 	// deployments (so Android-on-Premium also goes through ee, not here).
-	if host.FleetPlatform() != "android" {
+	// >>> OPENFRAME(windows-wipe): Windows hosts can be wiped on Fleet Free as well — openframe/docs/windows-wipe.md
+	switch host.FleetPlatform() {
+	case "android":
+		if err := fleet.ValidateAndroidWipeRequest(ctx, svc.ds, host); err != nil {
+			return ctxerr.Wrap(ctx, err, "validate android wipe request")
+		}
+	case "windows":
+		if err := svc.openframeValidateWindowsWipe(ctx); err != nil {
+			return ctxerr.Wrap(ctx, err, "validate windows wipe request")
+		}
+	default:
 		return fleet.ErrMissingLicense
 	}
-
-	if err := fleet.ValidateAndroidWipeRequest(ctx, svc.ds, host); err != nil {
-		return ctxerr.Wrap(ctx, err, "validate android wipe request")
-	}
+	// <<< OPENFRAME(windows-wipe)
 
 	// the wipe command requires the host to be MDM-enrolled in Fleet
 	connected, err := svc.ds.IsHostConnectedToFleetMDM(ctx, host)
@@ -1333,9 +1340,15 @@ func (svc *Service) WipeHost(ctx context.Context, hostID uint, _ *fleet.MDMWipeM
 	}
 
 	// all good, go ahead with queuing the wipe request.
-	if err := svc.androidSvc.WipeAndroidHost(ctx, host.ID); err != nil {
+	// >>> OPENFRAME(windows-wipe): a Windows host is wiped by a command over Windows MDM — openframe/docs/windows-wipe.md
+	if host.FleetPlatform() == "windows" {
+		if err := svc.openframeWipeWindowsHost(ctx, host, metadata); err != nil {
+			return err
+		}
+	} else if err := svc.androidSvc.WipeAndroidHost(ctx, host.ID); err != nil {
 		return ctxerr.Wrap(ctx, err, "enqueuing wipe request for android")
 	}
+	// <<< OPENFRAME(windows-wipe)
 
 	if err := svc.NewActivity(
 		ctx,
