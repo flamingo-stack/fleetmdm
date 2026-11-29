@@ -3,6 +3,8 @@ package service
 
 import (
 	"context"
+	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"net/http"
 	"testing"
@@ -186,4 +188,122 @@ func TestOpenframeWipeWindowsHostErrors(t *testing.T) {
 			require.Nil(t, f.cmd)
 		})
 	}
+}
+
+func TestOpenframeWindowsWipeResultActivity(t *testing.T) {
+	const hostUUID = "uuid-1"
+	teamID := uint(7)
+	host := &fleet.Host{ID: 42, UUID: hostUUID, ComputerName: "pc-1", Platform: "windows", TeamID: &teamID}
+	completed := &fleet.MDMWindowsSaveResponseResult{WipeSucceeded: &fleet.MDMWindowsWipeResult{HostUUID: hostUUID}}
+	failed := &fleet.MDMWindowsSaveResponseResult{WipeFailed: &fleet.MDMWindowsWipeResult{HostUUID: hostUUID}}
+	boom := errors.New("boom")
+
+	type recorded struct {
+		details activity_api.ActivityDetails
+		teamID  uint
+		pinned  bool
+	}
+	cases := []struct {
+		name        string
+		openframe   bool
+		shared      bool
+		result      *fleet.MDMWindowsSaveResponseResult
+		hostErr     error
+		activityErr error
+		cancelErr   error
+		want        []recorded
+		wantErr     error
+		wantCancel  bool
+	}{
+		{
+			name: "completed, shared mode", openframe: true, shared: true, result: completed, wantCancel: true,
+			want: []recorded{{fleet.ActivityTypeOpenframeWipeCompletedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows"}, teamID, true}},
+		},
+		{
+			name: "completed, single tenant", openframe: true, result: completed, wantCancel: true,
+			want: []recorded{{fleet.ActivityTypeOpenframeWipeCompletedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows"}, 0, false}},
+		},
+		{name: "completed, outside OpenFrame mode as upstream", result: completed, wantCancel: true},
+		{
+			name: "completed is recorded though the cleanup fails", openframe: true, shared: true, result: completed,
+			cancelErr: boom, wantErr: boom, wantCancel: true,
+			want: []recorded{{fleet.ActivityTypeOpenframeWipeCompletedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows"}, teamID, true}},
+		},
+		{name: "cleanup runs though the activity isn't recorded", openframe: true, shared: true, result: completed, activityErr: boom, wantCancel: true},
+		{name: "completed, unknown host", openframe: true, shared: true, result: completed, hostErr: boom, wantErr: boom},
+		{
+			name: "failed, shared mode", openframe: true, shared: true, result: failed,
+			want: []recorded{{fleet.ActivityTypeWipeFailedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows"}, teamID, true}},
+		},
+		{
+			name: "failed, outside OpenFrame mode as upstream", result: failed,
+			want: []recorded{{fleet.ActivityTypeWipeFailedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows"}, 0, false}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := new(mock.Store)
+			opts := &TestServerOpts{}
+			svc, ctx := newTestService(t, ds, nil, nil, opts)
+			svcImpl := svc.(validationMiddleware).Service.(*Service)
+			if tc.openframe {
+				ctx = fleet.NewOpenframeModeContext(ctx)
+			}
+			if tc.shared {
+				ctx = openframeWithWindowsMDMTeam(ctx, teamID)
+			}
+
+			ds.MDMWindowsSaveResponseFunc = func(ctx context.Context, _ *fleet.MDMWindowsEnrolledDevice, _ fleet.EnrichedSyncML, _ []string) (*fleet.MDMWindowsSaveResponseResult, error) {
+				return tc.result, nil
+			}
+			ds.GetWindowsMDMCommandsForResendingFunc = func(ctx context.Context, deviceID string, cmdUUIDs []string) ([]*fleet.MDMWindowsCommand, error) {
+				return nil, nil
+			}
+			ds.HostByIdentifierFunc = func(ctx context.Context, identifier string) (*fleet.Host, error) {
+				require.Equal(t, hostUUID, identifier)
+				_, pinned := fleet.OpenframeTeamID(ctx)
+				require.Equal(t, tc.shared, pinned)
+				return host, tc.hostErr
+			}
+			ds.BatchCancelAllHostUpcomingActivitiesFunc = func(ctx context.Context, hostID uint) ([]fleet.ActivityDetails, error) {
+				require.Equal(t, host.ID, hostID)
+				return nil, tc.cancelErr
+			}
+			var got []recorded
+			opts.ActivityMock.NewActivityFunc = func(ctx context.Context, user *activity_api.User, details activity_api.ActivityDetails) error {
+				require.Nil(t, user)
+				if tc.activityErr != nil {
+					return tc.activityErr
+				}
+				team, pinned := fleet.OpenframeTeamID(ctx)
+				got = append(got, recorded{details, team, pinned})
+				return nil
+			}
+
+			raw := `<SyncML xmlns="SYNCML:SYNCML1.2"><SyncHdr><VerDTD>1.2</VerDTD><VerProto>DM/1.2</VerProto><SessionID>1</SessionID>
+				<MsgID>1</MsgID><Source><LocURI>dev-1</LocURI></Source></SyncHdr><SyncBody><Status><CmdID>1</CmdID><MsgRef>1</MsgRef>
+				<CmdRef>cmd-1</CmdRef><Cmd>Exec</Cmd><Data>200</Data></Status><Final/></SyncBody></SyncML>`
+			msg := &fleet.SyncML{}
+			require.NoError(t, xml.Unmarshal([]byte(raw), msg))
+			msg.Raw = []byte(raw)
+			_, err := svcImpl.processIncomingMDMCmds(ctx, &fleet.MDMWindowsEnrolledDevice{MDMDeviceID: "dev-1", HostUUID: hostUUID}, msg, RequestAuthStateTrusted)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.want, got)
+			require.Equal(t, tc.wantCancel, ds.BatchCancelAllHostUpcomingActivitiesFuncInvoked)
+		})
+	}
+}
+
+func TestOpenframeWipeCompletedActivity(t *testing.T) {
+	activity := fleet.ActivityTypeOpenframeWipeCompletedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows"}
+	require.Equal(t, "completed_wipe", activity.ActivityName())
+	require.Equal(t, []uint{42}, activity.HostIDs())
+	require.True(t, activity.WasFromAutomation())
+	details, err := json.Marshal(activity)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"host_id": 42, "host_display_name": "pc-1", "host_platform": "windows"}`, string(details))
 }

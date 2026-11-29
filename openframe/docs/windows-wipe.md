@@ -28,6 +28,15 @@ As upstream: a 2xx status from the device makes the host wiped and cancels its u
 other status clears the pending wipe and records `failed_wipe`. A wipe that has reached the device can't
 be cancelled. Re-enrolling the device clears the wiped state.
 
+Upstream records nothing when the device accepts the wipe. In OpenFrame mode the fork records
+`completed_wipe` (`server/fleet/openframe_windows_wipe.go`), with the same details as `failed_wipe`, before
+the upcoming activities are cancelled. "Completed" means the device accepted the command and is resetting. A
+device that repeats its answer records it again.
+
+The device's management request is not pinned, and `activity_past.team_id` comes from the pin, so in shared
+mode both `completed_wipe` and `failed_wipe` are recorded pinned to the device's tenant; unpinned, the CDC
+consumer would drop them.
+
 ## Tests
 
 - `server/service/openframe_windows_wipe_test.go`

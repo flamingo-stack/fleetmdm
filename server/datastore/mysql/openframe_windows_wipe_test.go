@@ -68,6 +68,7 @@ func TestOpenframeWindowsWipeLifecycle(t *testing.T) {
 	require.NotNil(t, result)
 	require.NotNil(t, result.WipeSucceeded)
 	require.Equal(t, hostA.UUID, result.WipeSucceeded.HostUUID)
+	require.NotNil(t, f.deviceAnswers(t, "dev-a", cmdUUID, "200").WipeSucceeded, "a repeated answer is reported again")
 	f.requireWipe(t, ctxA, hostA, fleet.DeviceStatusWiped, fleet.PendingActionNone)
 
 	cmdB, err := f.wipe(ctxB, hostB)

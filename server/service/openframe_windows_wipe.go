@@ -53,4 +53,21 @@ func (svc *Service) openframeWipeWindowsHost(ctx context.Context, host *fleet.Ho
 	}), "enqueuing wipe request for windows")
 }
 
+// openframeRecordWindowsWipeCompleted records, in OpenFrame mode, that the device accepted the wipe: wiped_host
+// is recorded when the wipe is requested. It comes before the cleanup that can fail the request, as the
+// device is already resetting and may not answer again.
+func (svc *Service) openframeRecordWindowsWipeCompleted(ctx context.Context, host *fleet.Host) {
+	if !fleet.IsOpenframeModeContext(ctx) {
+		return
+	}
+	if err := svc.NewActivity(openframeWindowsMDMPinnedContext(ctx), nil, fleet.ActivityTypeOpenframeWipeCompletedHost{
+		HostID:          host.ID,
+		HostDisplayName: host.DisplayName(),
+		HostPlatform:    host.Platform,
+	}); err != nil {
+		svc.logger.ErrorContext(ctx, "failed to create completed_wipe activity", "host_id", host.ID, "err", err)
+		ctxerr.Handle(ctx, err)
+	}
+}
+
 // <<< OPENFRAME(windows-wipe)
