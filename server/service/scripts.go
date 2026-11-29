@@ -1276,7 +1276,9 @@ func wipeHostEndpoint(ctx context.Context, request interface{}, svc fleet.Servic
 	return fleet.WipeHostResponse{DeviceStatus: fleet.DeviceStatusUnlocked, PendingAction: fleet.PendingActionWipe}, nil
 }
 
-func (svc *Service) WipeHost(ctx context.Context, hostID uint, metadata *fleet.MDMWipeMetadata) error { // OPENFRAME(windows-wipe): metadata gives the Windows wipe type
+// >>> OPENFRAME(windows-wipe): metadata gives the Windows wipe type — openframe/docs/windows-wipe.md
+func (svc *Service) WipeHost(ctx context.Context, hostID uint, metadata *fleet.MDMWipeMetadata) error {
+	// <<< OPENFRAME(windows-wipe)
 	// First ensure the user has access to list hosts, then check the specific
 	// host once team_id is loaded.
 	if err := svc.authz.Authorize(ctx, &fleet.Host{}, fleet.ActionList); err != nil {
