@@ -66,9 +66,11 @@ mode they are recorded pinned to the device's tenant; unpinned, the CDC consumer
   device is wiped with nothing recorded. The fork keeps an unanswered wipe of a Windows host
   (`openframeClearHostMDMActionsOnReenroll`).
 - MDM re-enrollment or unenrollment: an unanswered wipe is lost with the enrollment and recorded as `failed_wipe`
-  (`openframeFailLostWindowsWipes`), also when the device comes back with a new hardware id. A refused enrollment
-  ends no wipe. A device that was reset but never answered is recorded as failed, too, and so is one whose answer
-  arrives in the moment its enrollment is removed.
+  (`openframeFailLostWindowsWipes`). A device that was reset but never answered is recorded as failed, too, and so is
+  one whose answer arrives in the moment its enrollment is removed.
+- MDM enrollment of the host with a new hardware id: its other enrollments stay, and an unanswered wipe of theirs is
+  recorded as `failed_wipe` once the new one is stored (`openframeFailReplacedWindowsWipes`). An enrollment that is
+  refused, or fails before that, ends no wipe of theirs.
 - Host deletion cancels its wipe: it is not sent any more. Nothing is recorded, as the host is gone. A lost laptop
   has to keep its host until it is wiped.
 

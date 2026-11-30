@@ -143,7 +143,7 @@ func TestOpenframeWindowsMDMDeviceTenant(t *testing.T) {
 	_, err = svc.openframeWindowsMDMDeviceContext(t.Context(), 3, true)
 	require.Error(t, err, "a deleted enrollment has no tenant")
 
-	ctx, err = svc.openframeWindowsMDMEnrollContext(t.Context(), "node-b", "uuid-ignored", fleet.WindowsMDMEnrollTypeProgrammatic, true)
+	ctx, err = svc.openframeWindowsMDMEnrollContext(t.Context(), "node-b", fleet.WindowsMDMEnrollTypeProgrammatic, true)
 	require.NoError(t, err)
 	got, ok = openframeWindowsMDMTeam(ctx)
 	require.True(t, ok)
@@ -151,13 +151,13 @@ func TestOpenframeWindowsMDMDeviceTenant(t *testing.T) {
 	require.Equal(t, &teamB, openframeWindowsMDMEnrollTeamID(ctx), "the enrollment records the enrolling host's tenant")
 	require.Equal(t, "uuid-b", ctx.Value(openframeWindowsMDMEnrollHostCtxKey{}), "the enrolling host's uuid is kept for the identifier checks")
 
-	_, err = svc.openframeWindowsMDMEnrollContext(t.Context(), "", "", fleet.WindowsMDMEnrollTypeAutomatic, true)
+	_, err = svc.openframeWindowsMDMEnrollContext(t.Context(), "", fleet.WindowsMDMEnrollTypeAutomatic, true)
 	require.Error(t, err, "shared mode enrolls only through the agent")
 
 	ds.OpenframeMDMWindowsEnrollmentTeamIDFuncInvoked, ds.LoadHostByOrbitNodeKeyFuncInvoked = false, false
 	ctx, err = svc.openframeWindowsMDMDeviceContext(t.Context(), 1, false)
 	require.NoError(t, err)
-	_, err = svc.openframeWindowsMDMEnrollContext(ctx, "x", "uuid-x", fleet.WindowsMDMEnrollTypeAutomatic, false)
+	_, err = svc.openframeWindowsMDMEnrollContext(ctx, "x", fleet.WindowsMDMEnrollTypeAutomatic, false)
 	require.NoError(t, err)
 	_, ok = openframeWindowsMDMTeam(ctx)
 	require.False(t, ok, "outside shared mode nothing is looked up")

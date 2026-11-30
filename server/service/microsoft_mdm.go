@@ -1278,7 +1278,7 @@ func (svc *Service) GetMDMWindowsEnrollResponse(ctx context.Context, secTokenMsg
 	}
 
 	// >>> OPENFRAME(windows-mdm-tenant): the enrolling host's tenant gives the WSTEP pair and the management URL
-	ctx, err = svc.openframeWindowsMDMEnrollContext(ctx, userID, hostUUID, enrollType, fleet.IsOpenframeSharedMode())
+	ctx, err = svc.openframeWindowsMDMEnrollContext(ctx, userID, enrollType, fleet.IsOpenframeSharedMode())
 	if err != nil {
 		return nil, ctxerr.Wrap(ctx, err, "Windows MDM enrollment tenant")
 	}
@@ -3131,6 +3131,9 @@ func (svc *Service) storeWindowsMDMEnrolledDevice(ctx context.Context, userID st
 	if err := svc.ds.MDMWindowsInsertEnrolledDevice(ctx, enrolledDevice); err != nil {
 		return err
 	}
+	// >>> OPENFRAME(windows-wipe): a wipe queued for the host's other enrollments is recorded as failed — openframe/docs/windows-wipe.md
+	svc.openframeFailReplacedWindowsWipes(ctx, enrolledDevice)
+	// <<< OPENFRAME(windows-wipe)
 
 	// For Azure (automatic) enrollments, hostUUID is empty here because the WSTEP RequestSecurityToken does not carry
 	// any identifier that maps to hosts.uuid. The enrollment row is inserted unlinked; processIncomingMDMCmds asks the

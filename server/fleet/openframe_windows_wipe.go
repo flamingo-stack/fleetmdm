@@ -49,13 +49,15 @@ func (w OpenframeWindowsWipe) Host() *Host {
 }
 
 // OpenframeWindowsWipeFilter selects the unanswered wipes of one MDM enrollment (by the device's MDM device id or
-// hardware id) or of every enrollment of the team, or of none outside shared mode, with the host uuid. Empty fields
-// select nothing.
+// hardware id) or of every enrollment of the team, or of none outside shared mode, with the host uuid, except the one
+// with ExceptMDMHardwareID. Empty fields select nothing.
 type OpenframeWindowsWipeFilter struct {
 	MDMDeviceID   string
 	MDMHardwareID string
 	HostUUID      string
 	TeamID        *uint
+
+	ExceptMDMHardwareID string
 }
 
 type ActivityTypeOpenframeWipeCompletedHost struct {

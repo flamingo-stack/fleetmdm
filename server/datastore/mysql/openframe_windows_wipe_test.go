@@ -303,9 +303,18 @@ func TestOpenframeWindowsWipeLostWithEnrollment(t *testing.T) {
 	require.Equal(t, []string{cmdB}, pending(fleet.OpenframeWindowsWipeFilter{MDMDeviceID: "dev-lost-b"}))
 
 	t.Run("a new hardware id leaves no stuck wipe", func(t *testing.T) {
-		wipes, err := f.ds.OpenframePendingWindowsWipes(shared, fleet.OpenframeWindowsWipeFilter{HostUUID: hostA.UUID, TeamID: &f.teamA.ID})
-		require.NoError(t, err)
+		require.Empty(t, pending(fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-lost-new"}))
 		require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(shared, hostA.UUID, "hw-lost-new", "dev-lost-new", f.teamA.ID))
+		f.requireWipe(t, ctx, hostA, fleet.DeviceStatusUnlocked, fleet.PendingActionWipe)
+		require.Equal(t, 1, f.queued(t, cmdUUID), "kept until the new enrollment is stored")
+
+		f.enroll(t, "hw-lost-new", "dev-lost-new", hostA.UUID, &f.teamA.ID)
+		require.Empty(t, pending(fleet.OpenframeWindowsWipeFilter{HostUUID: hostA.UUID, TeamID: &f.teamA.ID, ExceptMDMHardwareID: "hw-lost-a"}),
+			"a wipe queued for the excepted enrollment is not another one's")
+		wipes, err := f.ds.OpenframePendingWindowsWipes(shared, fleet.OpenframeWindowsWipeFilter{
+			HostUUID: hostA.UUID, TeamID: &f.teamA.ID, ExceptMDMHardwareID: "hw-lost-new",
+		})
+		require.NoError(t, err)
 		require.Len(t, wipes, 1)
 		canceled, err := f.ds.OpenframeCancelWindowsWipe(shared, wipes[0])
 		require.NoError(t, err)
@@ -593,7 +602,9 @@ func TestOpenframeWindowsWipeSingleTenant(t *testing.T) {
 	require.True(t, send)
 	require.Nil(t, canceled)
 
-	wipes, err := f.ds.OpenframePendingWindowsWipes(ctx, fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-st-new", HostUUID: h.UUID})
+	require.True(t, fleet.IsNotFound(f.ds.MDMWindowsDeleteEnrolledDeviceOnReenrollment(ctx, "hw-st-new")))
+	f.requireWipe(t, ctx, h, fleet.DeviceStatusUnlocked, fleet.PendingActionWipe)
+	wipes, err := f.ds.OpenframePendingWindowsWipes(ctx, fleet.OpenframeWindowsWipeFilter{HostUUID: h.UUID, ExceptMDMHardwareID: "hw-st-new"})
 	require.NoError(t, err)
 	require.Len(t, wipes, 1, "a new hardware id finds the wipe by the host uuid")
 	require.Nil(t, wipes[0].TeamID)

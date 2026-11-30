@@ -445,19 +445,19 @@ func TestOpenframeWindowsWipesLostWithEnrollment(t *testing.T) {
 		wantFailed bool
 	}{
 		{name: "re-enrollment, shared mode", openframe: true, shared: true, wantFailed: true,
-			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1", HostUUID: "uuid-b", TeamID: &teamID}},
+			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1"}},
 		{name: "re-enrollment, single tenant", openframe: true, wantFailed: true,
-			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1", HostUUID: "uuid-b"}},
+			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1"}},
 		{name: "unenrollment", openframe: true, shared: true, unenroll: true, wantFailed: true,
 			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMDeviceID: "dev-1"}},
 		{name: "refused re-enrollment ends no wipe", openframe: true, shared: true, removeErr: boom, wantErr: boom,
-			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1", HostUUID: "uuid-b", TeamID: &teamID}},
+			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1"}},
 		{name: "wipes can't be listed", openframe: true, shared: true, listErr: boom, wantErr: boom,
-			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1", HostUUID: "uuid-b", TeamID: &teamID}},
+			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1"}},
 		{name: "answered meanwhile", openframe: true, shared: true, answered: true,
-			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1", HostUUID: "uuid-b", TeamID: &teamID}},
+			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1"}},
 		{name: "a failed cancel doesn't fail the enrollment", openframe: true, shared: true, cancelErr: boom,
-			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1", HostUUID: "uuid-b", TeamID: &teamID}},
+			wantFilter: &fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-1"}},
 		{name: "outside OpenFrame mode as upstream"},
 		{name: "unenrollment outside OpenFrame mode as upstream", unenroll: true},
 	}
@@ -474,7 +474,7 @@ func TestOpenframeWindowsWipesLostWithEnrollment(t *testing.T) {
 				ctx = context.WithValue(openframeWithWindowsMDMTeam(ctx, teamID), openframeWindowsMDMEnrollHostCtxKey{}, "uuid-b")
 			} else {
 				var err error
-				ctx, err = svcImpl.openframeWindowsMDMEnrollContext(ctx, "node", "uuid-b", fleet.WindowsMDMEnrollTypeProgrammatic, false)
+				ctx, err = svcImpl.openframeWindowsMDMEnrollContext(ctx, "node", fleet.WindowsMDMEnrollTypeProgrammatic, false)
 				require.NoError(t, err)
 			}
 
@@ -526,6 +526,104 @@ func TestOpenframeWindowsWipesLostWithEnrollment(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOpenframeWindowsWipesOfReplacedEnrollments(t *testing.T) {
+	teamID := openframeTestTeamB
+	var items []fleet.ContextItem
+	for name, value := range map[string]string{
+		syncml.ReqSecTokenContextItemDeviceID:           "dev-2",
+		syncml.ReqSecTokenContextItemHWDevID:            "hw-2",
+		syncml.ReqSecTokenContextItemDeviceType:         "CIMClient_Windows",
+		syncml.ReqSecTokenContextItemDeviceName:         "pc-1",
+		syncml.ReqSecTokenContextItemApplicationVersion: "10.0",
+		syncml.ReqSecTokenContextItemEnrollmentType:     "Device",
+		syncml.ReqSecTokenContextItemNotInOobe:          "true",
+	} {
+		items = append(items, fleet.ContextItem{Name: name, Value: value})
+	}
+	msg := &fleet.RequestSecurityToken{AdditionalContext: fleet.AdditionalContext{ContextItems: items}}
+	boom, reset := errors.New("boom"), errors.New("the reset follows")
+
+	cases := []struct {
+		name       string
+		openframe  bool
+		shared     bool
+		insertErr  error
+		listErr    error
+		cancelErr  error
+		answered   bool
+		wantErr    error
+		wantListed bool
+		wantFailed bool
+	}{
+		{name: "shared mode", openframe: true, shared: true, wantErr: reset, wantListed: true, wantFailed: true},
+		{name: "single tenant", openframe: true, wantErr: reset, wantListed: true, wantFailed: true},
+		{name: "refused enrollment ends no wipe", openframe: true, shared: true, insertErr: boom, wantErr: boom},
+		{name: "wipes can't be listed", openframe: true, shared: true, listErr: boom, wantErr: reset, wantListed: true},
+		{name: "a wipe can't be canceled", openframe: true, shared: true, cancelErr: boom, wantErr: reset, wantListed: true},
+		{name: "answered meanwhile", openframe: true, shared: true, answered: true, wantErr: reset, wantListed: true},
+		{name: "outside OpenFrame mode as upstream", wantErr: reset},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ds := new(mock.Store)
+			opts := &TestServerOpts{}
+			svc, ctx := newTestService(t, ds, nil, nil, opts)
+			svcImpl := svc.(validationMiddleware).Service.(*Service)
+			if tc.openframe {
+				ctx = fleet.NewOpenframeModeContext(ctx)
+			}
+			wipe := fleet.OpenframeWindowsWipe{CommandUUID: "wipe", HostID: 42, ComputerName: "pc-1", Platform: "windows"}
+			want := fleet.OpenframeWindowsWipeFilter{HostUUID: "uuid-b", ExceptMDMHardwareID: "hw-2"}
+			if tc.shared {
+				ctx = openframeWithWindowsMDMTeam(ctx, teamID)
+				wipe.TeamID, want.TeamID = &teamID, &teamID
+			}
+
+			var inserted bool
+			ds.MDMWindowsInsertEnrolledDeviceFunc = func(context.Context, *fleet.MDMWindowsEnrolledDevice) error {
+				inserted = tc.insertErr == nil
+				return tc.insertErr
+			}
+			ds.OpenframePendingWindowsWipesFunc = func(_ context.Context, got fleet.OpenframeWindowsWipeFilter) ([]fleet.OpenframeWindowsWipe, error) {
+				require.True(t, inserted)
+				require.Equal(t, want, got)
+				return []fleet.OpenframeWindowsWipe{wipe}, tc.listErr
+			}
+			ds.OpenframeCancelWindowsWipeFunc = func(_ context.Context, got fleet.OpenframeWindowsWipe) (bool, error) {
+				require.Equal(t, wipe, got)
+				return !tc.answered, tc.cancelErr
+			}
+			ds.MDMResetEnrollmentFunc = func(context.Context, string, bool) error { return reset }
+			var failed []activity_api.ActivityDetails
+			opts.ActivityMock.NewActivityFunc = func(ctx context.Context, _ *activity_api.User, details activity_api.ActivityDetails) error {
+				_, pinned := fleet.OpenframeTeamID(ctx)
+				require.Equal(t, tc.shared, pinned)
+				failed = append(failed, details)
+				return nil
+			}
+
+			err := svcImpl.storeWindowsMDMEnrolledDevice(ctx, "node", "uuid-b", fleet.WindowsMDMEnrollTypeProgrammatic, msg, nil)
+			require.ErrorIs(t, err, tc.wantErr)
+			require.Equal(t, tc.wantListed, ds.OpenframePendingWindowsWipesFuncInvoked)
+			if tc.wantFailed {
+				require.Equal(t, []activity_api.ActivityDetails{
+					fleet.ActivityTypeWipeFailedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows"},
+				}, failed)
+			} else {
+				require.Empty(t, failed)
+			}
+		})
+	}
+
+	t.Run("an enrollment linked to no host", func(t *testing.T) {
+		ds := new(mock.Store)
+		svc, ctx := newTestService(t, ds, nil, nil)
+		svc.(validationMiddleware).Service.(*Service).openframeFailReplacedWindowsWipes(
+			fleet.NewOpenframeModeContext(ctx), &fleet.MDMWindowsEnrolledDevice{MDMHardwareID: "hw-2"})
+		require.False(t, ds.OpenframePendingWindowsWipesFuncInvoked)
+	})
 }
 
 func TestOpenframeWindowsWipeCustomCommandRefused(t *testing.T) {

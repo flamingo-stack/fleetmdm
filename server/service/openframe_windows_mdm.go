@@ -113,18 +113,17 @@ func openframeWindowsMDMPinnedContext(ctx context.Context) context.Context {
 // (OpenframeMDMWindowsPrepareEnrollment).
 func (svc *Service) openframeDeleteWindowsDeviceOnReenrollment(ctx context.Context, secTokenMsg *fleet.RequestSecurityToken, mdmDeviceHWID string) error {
 	teamID := openframeWindowsMDMEnrollTeamID(ctx)
-	hostUUID, _ := ctx.Value(openframeWindowsMDMEnrollHostCtxKey{}).(string)
+	lost := fleet.OpenframeWindowsWipeFilter{MDMHardwareID: mdmDeviceHWID}
 	if teamID == nil {
-		lost := fleet.OpenframeWindowsWipeFilter{MDMHardwareID: mdmDeviceHWID, HostUUID: hostUUID}
 		return svc.openframeFailLostWindowsWipes(ctx, lost, func() error {
 			return svc.ds.MDMWindowsDeleteEnrolledDeviceOnReenrollment(ctx, mdmDeviceHWID)
 		})
 	}
+	hostUUID, _ := ctx.Value(openframeWindowsMDMEnrollHostCtxKey{}).(string)
 	deviceID, err := GetContextItem(secTokenMsg, syncml.ReqSecTokenContextItemDeviceID)
 	if err != nil {
 		return err
 	}
-	lost := fleet.OpenframeWindowsWipeFilter{MDMHardwareID: mdmDeviceHWID, HostUUID: hostUUID, TeamID: teamID}
 	return svc.openframeFailLostWindowsWipes(ctx, lost, func() error {
 		return svc.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostUUID, mdmDeviceHWID, deviceID, *teamID)
 	})
@@ -133,9 +132,9 @@ func (svc *Service) openframeDeleteWindowsDeviceOnReenrollment(ctx context.Conte
 // openframeWindowsMDMEnrollContext names the tenant of the host enrolling with this orbit node key.
 // Shared mode enrolls only through the agent (programmatic enrollment): another enrollment type
 // carries no host, so its tenant is unknown.
-func (svc *Service) openframeWindowsMDMEnrollContext(ctx context.Context, orbitNodeKey, hostUUID string, enrollType fleet.WindowsMDMEnrollType, shared bool) (context.Context, error) {
+func (svc *Service) openframeWindowsMDMEnrollContext(ctx context.Context, orbitNodeKey string, enrollType fleet.WindowsMDMEnrollType, shared bool) (context.Context, error) {
 	if !shared {
-		return context.WithValue(ctx, openframeWindowsMDMEnrollHostCtxKey{}, hostUUID), nil
+		return ctx, nil
 	}
 	if enrollType != fleet.WindowsMDMEnrollTypeProgrammatic {
 		return ctx, ctxerr.New(ctx, "Windows MDM enrolls only through the agent in shared mode")

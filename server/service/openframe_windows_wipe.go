@@ -147,7 +147,30 @@ func (svc *Service) openframeFailLostWindowsWipes(ctx context.Context, filter fl
 	if err := remove(); err != nil {
 		return err
 	}
-	for _, wipe := range lost {
+	svc.openframeFailWindowsWipes(ctx, lost)
+	return nil
+}
+
+// openframeFailReplacedWindowsWipes records, in OpenFrame mode, the unanswered wipes of the host's other enrollments as
+// failed: with the one just stored the host's uuid names two, so they will not be sent. It comes after the insert, as a
+// refused enrollment must not end a wipe, and doesn't fail the request, as the device is enrolled by then.
+func (svc *Service) openframeFailReplacedWindowsWipes(ctx context.Context, device *fleet.MDMWindowsEnrolledDevice) {
+	if !fleet.OpenframeWindowsWipeEnabled(ctx) || device.HostUUID == "" {
+		return
+	}
+	replaced, err := svc.ds.OpenframePendingWindowsWipes(context.WithoutCancel(ctx), fleet.OpenframeWindowsWipeFilter{
+		HostUUID: device.HostUUID, TeamID: device.OpenframeTeamID, ExceptMDMHardwareID: device.MDMHardwareID,
+	})
+	if err != nil {
+		svc.logger.ErrorContext(ctx, "failed to list the wipes of a Windows host's other MDM enrollments", "host_uuid", device.HostUUID, "err", err)
+		ctxerr.Handle(ctx, err)
+		return
+	}
+	svc.openframeFailWindowsWipes(ctx, replaced)
+}
+
+func (svc *Service) openframeFailWindowsWipes(ctx context.Context, wipes []fleet.OpenframeWindowsWipe) {
+	for _, wipe := range wipes {
 		canceled, err := svc.ds.OpenframeCancelWindowsWipe(context.WithoutCancel(ctx), wipe)
 		if err != nil {
 			svc.logger.ErrorContext(ctx, "failed to cancel a wipe lost with its Windows MDM enrollment", "host_id", wipe.HostID, "err", err)
@@ -158,7 +181,6 @@ func (svc *Service) openframeFailLostWindowsWipes(ctx context.Context, filter fl
 			svc.openframeRecordWindowsWipeFailed(ctx, wipe)
 		}
 	}
-	return nil
 }
 
 // <<< OPENFRAME(windows-wipe)

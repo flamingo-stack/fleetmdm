@@ -155,7 +155,8 @@ func (ds *Datastore) OpenframePendingWindowsWipes(ctx context.Context, filter fl
 		conds, args = append(conds, `e.mdm_hardware_id = ?`), append(args, filter.MDMHardwareID)
 	}
 	if filter.HostUUID != "" {
-		conds, args = append(conds, `(e.host_uuid = ? AND e.team_id <=> ?)`), append(args, filter.HostUUID, filter.TeamID)
+		conds, args = append(conds, `(e.host_uuid = ? AND e.team_id <=> ? AND e.mdm_hardware_id <> ?)`),
+			append(args, filter.HostUUID, filter.TeamID, filter.ExceptMDMHardwareID)
 	}
 	if len(conds) == 0 {
 		return nil, nil
