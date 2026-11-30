@@ -59,6 +59,9 @@ func enrollOrbitEndpoint(ctx context.Context, request interface{}, svc fleet.Ser
 		// >>> OPENFRAME(agent-openframe-mode): carry osquery's instance id — openframe/docs/agent-openframe-mode.md
 		InstanceID: req.InstanceID,
 		// <<< OPENFRAME(agent-openframe-mode)
+		// >>> OPENFRAME(enroll-machine-identity): openframe/docs/enroll-machine-identity.md
+		PreviousOrbitNodeKey: req.PreviousOrbitNodeKey,
+		// <<< OPENFRAME(enroll-machine-identity)
 	}, req.EnrollSecret, req.EUAToken)
 	if err != nil {
 		return enrollOrbitResponse{fleet.EnrollOrbitResponse{Err: err}}, nil
@@ -302,6 +305,9 @@ func (svc *Service) EnrollOrbit(ctx context.Context, hostInfo fleet.OrbitHostInf
 		fleet.WithEnrollOrbitNodeKey(orbitNodeKey),
 		fleet.WithEnrollOrbitTeamID(secret.TeamID),
 		fleet.WithEnrollOrbitIdentityCert(identityCert),
+		// >>> OPENFRAME(enroll-machine-identity): openframe/docs/enroll-machine-identity.md
+		fleet.WithEnrollOrbitLiveOwnerWindow(fleet.OpenframeEnrollLiveOwnerWindow()),
+		// <<< OPENFRAME(enroll-machine-identity)
 	)
 	if err != nil {
 		return "", fleet.OrbitError{Message: "failed to enroll " + err.Error()}
@@ -338,8 +344,19 @@ func (svc *Service) EnrollOrbit(ctx context.Context, hostInfo fleet.OrbitHostInf
 		}
 	}
 
+	// >>> OPENFRAME(enroll-machine-identity): no MDM link for a host whose hardware UUID another host of its team shares — openframe/docs/enroll-machine-identity.md
+	if euaDeviceID != "" && fleet.IsOpenframeModeContext(ctx) {
+		if err := svc.ds.OpenframeRefuseSharedHardwareUUID(ctx, host.ID, host.UUID); err != nil {
+			svc.logger.ErrorContext(ctx, "windows mdm enrollment not linked to orbit host",
+				"err", err, "host_uuid", host.UUID, "device_id", euaDeviceID)
+			euaDeviceID = ""
+		}
+	}
+	// <<< OPENFRAME(enroll-machine-identity)
 	if euaDeviceID != "" {
-		updated, err := svc.ds.UpdateMDMWindowsEnrollmentsHostUUID(ctx, host.UUID, euaDeviceID)
+		// >>> OPENFRAME(windows-mdm-tenant): in shared mode only an enrollment of the host's tenant — openframe/docs/mysql-multitenancy-feature.md
+		updated, err := osquery_utils.OpenframeUpdateWindowsEnrollmentHost(ctx, svc.ds, host.ID, host.UUID, euaDeviceID, fleet.IsOpenframeSharedMode())
+		// <<< OPENFRAME(windows-mdm-tenant)
 		if err != nil {
 			svc.logger.ErrorContext(ctx, "failed to link windows mdm enrollment to orbit host via EUA token",
 				"err", err, "host_uuid", host.UUID, "device_id", euaDeviceID)
@@ -561,12 +578,19 @@ func (svc *Service) GetOrbitConfig(ctx context.Context) (fleet.OrbitConfig, erro
 	// set the host's orbit notifications for Windows MDM
 	if appConfig.MDM.WindowsEnabledAndConfigured && !appConfig.MDM.EnableTurnOnWindowsMDMManually {
 		if isEligibleForWindowsMDMEnrollment(host, mdmInfo) {
-			discoURL, err := microsoft_mdm.ResolveWindowsMDMDiscovery(appConfig.ServerSettings.ServerURL)
+			// >>> OPENFRAME(windows-mdm-tenant): in shared mode discovery is on the tenant's own address; without one the host isn't told to enroll
+			serverURL, err := openframeWindowsMDMServerURL(appConfig, fleet.IsOpenframeSharedMode())
 			if err != nil {
-				return fleet.OrbitConfig{}, err
+				svc.logger.WarnContext(ctx, "Windows MDM is on for the tenant but its mdm.windows_server_url can't be used; not enrolling", "host_id", host.ID, "err", err)
+			} else {
+				discoURL, err := microsoft_mdm.ResolveWindowsMDMDiscovery(serverURL)
+				if err != nil {
+					return fleet.OrbitConfig{}, err
+				}
+				notifs.WindowsMDMDiscoveryEndpoint = discoURL
+				notifs.NeedsProgrammaticWindowsMDMEnrollment = true
 			}
-			notifs.WindowsMDMDiscoveryEndpoint = discoURL
-			notifs.NeedsProgrammaticWindowsMDMEnrollment = true
+			// <<< OPENFRAME(windows-mdm-tenant)
 		} else if appConfig.MDM.WindowsMigrationEnabled && isEligibleForWindowsMDMMigration(host, mdmInfo) {
 			notifs.NeedsMDMMigration = true
 
@@ -1363,7 +1387,9 @@ func (svc *Service) SetOrUpdateDiskEncryptionKey(ctx context.Context, encryption
 
 	// only set the encryption key if there was no client error
 	if clientError == "" && encryptionKey != "" {
-		wstepCert, _, _, err := svc.config.MDM.MicrosoftWSTEP()
+		// >>> OPENFRAME(windows-wstep): in shared mode the key is encrypted with the host's tenant's WSTEP certificate
+		wstepCert, err := svc.openframeWindowsWSTEPCertificate(ctx, host.TeamID, fleet.IsOpenframeSharedMode())
+		// <<< OPENFRAME(windows-wstep)
 		if err != nil {
 			// should never return an error because the WSTEP is first parsed and
 			// cached at the start of the fleet serve process.
