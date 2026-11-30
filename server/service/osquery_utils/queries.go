@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/fleetdm/fleet/v4/pkg/str"
 	"github.com/fleetdm/fleet/v4/server/config"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/fleetdm/fleet/v4/server/ptr"
 	"github.com/fleetdm/fleet/v4/server/service/async"
+	"github.com/fleetdm/fleet/v4/server/vulnerabilities/nvd/tools/cvefeed/nvd"
 	"github.com/google/uuid"
 	"github.com/spf13/cast"
 )
@@ -1702,7 +1704,9 @@ var SoftwareOverrideQueries = map[string]DetailQuery{
 	// (Vendor\app.exe) and depth 1 (Vendor\Subfolder\app.exe), excluding WindowsApps (already
 	// covered by the programs table). Deduplication against programs entries is handled server-side
 	// via SoftwareProcessResults. Also enables detection of Windows Defender (MsMpEng.exe) which
-	// does not create registry entries (#42878).
+	// does not create registry entries (#42878). Defender platform updates install the running
+	// MsMpEng.exe under C:\ProgramData\Microsoft\Windows Defender\Platform\<version>, so that
+	// folder is scanned too and processProgramFilesScan keeps only the newest MsMpEng.exe.
 	"windows_program_files_scan": {
 		Description: "A software override query[^1] to detect Windows software installed to Program Files without registry entries.",
 		Platforms:   []string{"windows"},
@@ -1716,6 +1720,7 @@ FROM file
 WHERE (
     path LIKE 'C:\Program Files\%\%.exe'
     OR path LIKE 'C:\Program Files\%\%\%.exe'
+    OR path LIKE 'C:\ProgramData\Microsoft\Windows Defender\Platform\%\MsMpEng.exe'
   )
   AND path NOT LIKE 'C:\Program Files\WindowsApps\%'`,
 		SoftwareProcessResults: processProgramFilesScan,
@@ -1739,6 +1744,8 @@ func processProgramFilesScan(mainSoftwareResults, fileScanResults []map[string]s
 		return mainSoftwareResults
 	}
 
+	fileScanResults = keepNewestWindowsDefender(fileScanResults)
+
 	// Build a set of normalized installed paths from existing programs entries.
 	// normalizeWindowsDir ensures consistent trailing backslash and lowercase.
 	//
@@ -1754,10 +1761,20 @@ func processProgramFilesScan(mainSoftwareResults, fileScanResults []map[string]s
 		`\program files (x86)\`: {},
 	}
 	knownPaths := make(map[string]struct{})
+	// >>> OPENFRAME(program-files-scan-duplicates): also match by folder name — upstream fleetdm/fleet#59098
+	// Many programs entries have no install_location, so their executables are also matched by
+	// folder name: "C:\Program Files\7-Zip\7z.exe" belongs to "7-Zip 26.06 (x64 edition)".
+	knownNames := make(map[string]struct{})
+	// <<< OPENFRAME(program-files-scan-duplicates)
 	for _, row := range mainSoftwareResults {
 		if row["source"] != "programs" {
 			continue
 		}
+		// >>> OPENFRAME(program-files-scan-duplicates)
+		if name := programFolderName(row["name"]); name != "" {
+			knownNames[name] = struct{}{}
+		}
+		// <<< OPENFRAME(program-files-scan-duplicates)
 		p := normalizeWindowsDir(row["installed_path"])
 		if p == "" {
 			continue
@@ -1777,6 +1794,12 @@ func processProgramFilesScan(mainSoftwareResults, fileScanResults []map[string]s
 			continue
 		}
 
+		// >>> OPENFRAME(program-files-scan-duplicates)
+		if skipProgramFilesScanExe(exePath) {
+			continue
+		}
+		// <<< OPENFRAME(program-files-scan-duplicates)
+
 		// Extract and normalize the directory containing the exe.
 		exeDir := normalizeWindowsDir(windowsDirname(exePath))
 
@@ -1790,18 +1813,23 @@ func processProgramFilesScan(mainSoftwareResults, fileScanResults []map[string]s
 				break
 			}
 		}
+		// >>> OPENFRAME(program-files-scan-duplicates)
+		if !duplicate {
+			for _, dir := range programFilesScanDirs(exePath) {
+				if _, ok := knownNames[programFolderName(dir)]; ok {
+					duplicate = true
+					break
+				}
+			}
+		}
+		// <<< OPENFRAME(program-files-scan-duplicates)
 		if duplicate {
 			continue
 		}
 
-		version := row["product_version"]
-		if version == "" {
-			version = row["file_version"]
-		}
-
 		mainSoftwareResults = append(mainSoftwareResults, map[string]string{
 			"name":              row["filename"],
-			"version":           version,
+			"version":           fileScanVersion(row),
 			"source":            "programs",
 			"vendor":            "",
 			"installed_path":    windowsDirname(exePath),
@@ -1817,6 +1845,142 @@ func processProgramFilesScan(mainSoftwareResults, fileScanResults []map[string]s
 
 	return mainSoftwareResults
 }
+
+// keepNewestWindowsDefender drops every MsMpEng.exe row except the one with the highest version.
+//
+// C:\Program Files\Windows Defender\MsMpEng.exe is the in-box copy that ships with Windows and is
+// not updated by Defender platform updates. The running copy lives under
+// C:\ProgramData\Microsoft\Windows Defender\Platform\<version>\, and older platform folders can
+// remain after an update. Reporting the in-box version makes Windows Defender look outdated and
+// matches CVEs that the running platform has already fixed (e.g. CVE-2023-36422), so only the
+// newest copy is kept. When no platform folder exists, the in-box copy is still reported.
+func keepNewestWindowsDefender(fileScanResults []map[string]string) []map[string]string {
+	newest := -1
+	count := 0
+	for i, row := range fileScanResults {
+		if !strings.EqualFold(row["filename"], "MsMpEng.exe") {
+			continue
+		}
+		count++
+		if newest == -1 || nvd.SmartVerCmp(fileScanVersion(row), fileScanVersion(fileScanResults[newest])) > 0 {
+			newest = i
+		}
+	}
+	if count <= 1 {
+		return fileScanResults
+	}
+
+	filtered := make([]map[string]string, 0, len(fileScanResults)-count+1)
+	for i, row := range fileScanResults {
+		if i != newest && strings.EqualFold(row["filename"], "MsMpEng.exe") {
+			continue
+		}
+		filtered = append(filtered, row)
+	}
+	return filtered
+}
+
+// fileScanVersion returns the version of a windows_program_files_scan row: product_version,
+// falling back to file_version.
+func fileScanVersion(row map[string]string) string {
+	if v := row["product_version"]; v != "" {
+		return v
+	}
+	return row["file_version"]
+}
+
+// >>> OPENFRAME(program-files-scan-duplicates)
+// programFilesWindowsComponentDirs are folders Windows itself installs under Program Files. Their
+// executables are parts of the OS, not applications.
+var programFilesWindowsComponentDirs = map[string]struct{}{
+	"internet explorer":                           {},
+	"windows defender":                            {},
+	"windows defender advanced threat protection": {},
+	"windows mail":                                {},
+	"windows media player":                        {},
+	"windows multimedia platform":                 {},
+	"windows nt":                                  {},
+	"windows photo viewer":                        {},
+	"windows portable devices":                    {},
+	"windows security":                            {},
+	"windows sidebar":                             {},
+	"windowspowershell":                           {},
+}
+
+// programFilesCommonFilesWindowsDirs are the Windows folders under Program Files\Common Files. The rest of
+// Common Files holds third-party components, which are still reported.
+var programFilesCommonFilesWindowsDirs = map[string]struct{}{
+	"microsoft shared": {},
+	"services":         {},
+	"speechengines":    {},
+	"system":           {},
+}
+
+// skipProgramFilesScanExe reports whether a scanned executable is never an application of its own:
+// uninstallers, and the Windows component folders except MsMpEng.exe, which stands for Windows Defender.
+func skipProgramFilesScanExe(exePath string) bool {
+	path := strings.ToLower(exePath)
+	filename := path[strings.LastIndex(path, `\`)+1:]
+	if strings.HasPrefix(filename, "unins") {
+		return true
+	}
+	if filename == "msmpeng.exe" {
+		return false
+	}
+	dirs := programFilesScanDirs(path)
+	if len(dirs) == 0 {
+		return false
+	}
+	if dirs[0] == "common files" {
+		if len(dirs) < 2 {
+			return false
+		}
+		_, ok := programFilesCommonFilesWindowsDirs[dirs[1]]
+		return ok
+	}
+	_, ok := programFilesWindowsComponentDirs[dirs[0]]
+	return ok
+}
+
+// programFilesScanDirs returns the folders between Program Files and the executable, outermost first.
+func programFilesScanDirs(exePath string) []string {
+	_, rel, ok := strings.Cut(strings.ToLower(exePath), `\program files\`)
+	if !ok {
+		return nil
+	}
+	parts := strings.Split(rel, `\`)
+	return parts[:len(parts)-1]
+}
+
+// programFolderName reduces a program or folder name to the form both share: lowercase letters and
+// digits, without trailing parenthesized parts or versions ("7-Zip 26.06 (x64 edition)" and "7-Zip"
+// give "7zip"). Only dotted versions and years count as versions, so "Autodesk 3ds Max 2026" keeps
+// "3ds" and "Microsoft 365 Apps" keeps "365".
+func programFolderName(name string) string {
+	name = strings.TrimSpace(name)
+	for {
+		trimmed := strings.TrimSpace(programNameTrailingParenthesized.ReplaceAllString(name, ""))
+		trimmed = strings.TrimSpace(programNameTrailingVersion.ReplaceAllString(trimmed, ""))
+		if trimmed == name {
+			break
+		}
+		name = trimmed
+	}
+	var b strings.Builder
+	for _, r := range strings.ToLower(name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+var (
+	programNameTrailingParenthesized = regexp.MustCompile(`\s*\([^()]*\)$`)
+	programNameTrailingVersion       = regexp.MustCompile(`(?i)[\s._-]+v?(\d+(\.\d+)+|(19|20)\d{2})$`)
+)
+
+// <<< OPENFRAME(program-files-scan-duplicates)
 
 // windowsDirname returns the directory portion of a Windows path (everything before the last backslash).
 func windowsDirname(path string) string {
