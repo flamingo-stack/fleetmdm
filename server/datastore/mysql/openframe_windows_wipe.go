@@ -22,7 +22,7 @@ func openframeWindowsWipeEnabled(ctx context.Context) bool {
 
 var (
 	errOpenframeWipeNotOneDevice = fleet.NewInvalidArgumentError("host_id",
-		"Can't wipe the host because its hardware UUID doesn't identify one device. Delete a duplicate host, e.g. one left from a reinstall, or turn off MDM on the other device with this UUID.")
+		"Can't wipe the host because its hardware UUID doesn't identify one device. Delete a duplicate host, e.g. one left from a reinstall, or disconnect the other device with this UUID from MDM in its Windows settings.")
 	errOpenframeWipeNoMDM = fleet.NewInvalidArgumentError("host_id",
 		"Can't wipe the host because it doesn't have MDM turned on.")
 	errOpenframeWipePending = fleet.NewInvalidArgumentError("host_id",

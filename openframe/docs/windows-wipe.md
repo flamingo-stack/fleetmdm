@@ -26,16 +26,23 @@ in the same transaction (`server/datastore/mysql/openframe_windows_wipe.go`), re
   that came back as a new host: delete it) or of another (the machine may
   have moved there: its old host and MDM enrollment stay until the old tenant deletes the host). A tenant that
   knows another's hardware uuid can so block its wipe; a wipe can't be undone (422);
-- a uuid with more than one MDM enrollment in the tenant: two machines share it. MDM has to be turned off on
-  the one that should not have it (422);
+- a uuid with more than one MDM enrollment in the tenant: two machines share it. The other one has to be
+  disconnected from MDM in its Windows settings; Fleet can't turn MDM off for a Windows host (422);
 - no MDM enrollment (422), a wipe already queued (422) or already done (409). Of concurrent requests one is
   queued: of two wipes answered in one message only one would get its result recorded.
+
+A machine that comes back to the same host with a new hardware id leaves such a second enrollment behind, and its wipe
+stays refused: nothing removes the old one, not even deleting the host. This is on purpose. The old enrollment can be
+another machine's: machines cloned after openframe-client was installed share the machine id and the host, too, and the
+wipe would go to the one that enrolled last. Which of the two it is can't be told from what Fleet stores: an enrollment
+that gets no command, as the older one, leaves no trace of its sessions.
 
 Before it is sent, a wipe is checked again on the primary (`OpenframeCheckWindowsWipeDelivery`, from
 `getPendingMDMCmds`). It is sent only while the device has not answered it, the host it was requested for has it
 recorded and is in the enrollment's tenant, and the uuid still has that one host and one enrollment. Otherwise it
 is cancelled: dequeued, cleared on the host and recorded as `failed_wipe`. It never comes back on its own, e.g.
-when the other tenant deletes its host.
+when the other tenant deletes its host. So a tenant that knows another's hardware uuid can cancel its queued wipe, too,
+by enrolling a host with it.
 
 ## Result
 

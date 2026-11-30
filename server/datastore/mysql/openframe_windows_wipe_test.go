@@ -610,3 +610,40 @@ func TestOpenframeWindowsWipeSingleTenant(t *testing.T) {
 	require.False(t, send)
 	require.Equal(t, h.ID, canceled.HostID)
 }
+
+func TestOpenframeWindowsWipeClones(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	for _, tc := range []struct {
+		name string
+		wipe context.Context
+		team *uint
+	}{
+		{name: "shared", wipe: openframeWipeCtx(t.Context(), f.teamA.ID), team: &f.teamA.ID},
+		{name: "single", wipe: fleet.NewOpenframeModeContext(t.Context())},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			enroll := func(hwID, deviceID, hostUUID string) {
+				if tc.team != nil {
+					require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(openframeSharedCtx(t.Context()), hostUUID, hwID, deviceID, *tc.team))
+				}
+				f.enroll(t, hwID, deviceID, hostUUID, tc.team)
+			}
+
+			h := f.host(t, "clones-"+tc.name, "uuid-clones-"+tc.name, f.teamA.ID)
+			require.NotEqual(t, h.UUID, *h.OsqueryHostID, "the host answers to a machine id")
+			enroll("hw-1-"+tc.name, "dev-1-"+tc.name, h.UUID)
+			cmdUUID, err := f.wipe(tc.wipe, h)
+			require.NoError(t, err)
+
+			enroll("hw-2-"+tc.name, "dev-2-"+tc.name, h.UUID)
+			require.Equal(t, 2, f.count(t, `SELECT COUNT(*) FROM mdm_windows_enrollments WHERE host_uuid = ?`, h.UUID))
+			send, canceled, err := f.ds.OpenframeCheckWindowsWipeDelivery(tc.wipe, f.enrollmentID(t, "hw-1-"+tc.name), cmdUUID)
+			require.NoError(t, err)
+			require.False(t, send)
+			require.Equal(t, h.ID, canceled.HostID)
+
+			_, err = f.wipe(tc.wipe, h)
+			require.ErrorContains(t, err, "doesn't identify one device")
+		})
+	}
+}
