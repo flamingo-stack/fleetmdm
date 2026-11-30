@@ -1241,6 +1241,16 @@ type Datastore interface {
 	OpenframeUpdateMDMWindowsEnrollmentHost(ctx context.Context, hostID uint, mdmDeviceID string) (bool, error)
 	// <<< OPENFRAME(windows-mdm-tenant)
 
+	// >>> OPENFRAME(windows-wipe)
+	// OpenframePendingWindowsWipes lists the wipes the selected Windows devices have not answered yet.
+	OpenframePendingWindowsWipes(ctx context.Context, filter OpenframeWindowsWipeFilter) ([]OpenframeWindowsWipe, error)
+	// OpenframeCheckWindowsWipeDelivery reports whether a queued wipe may be sent to the device now, and cancels and
+	// returns one that may not because its hardware UUID doesn't name one device any more.
+	OpenframeCheckWindowsWipeDelivery(ctx context.Context, enrollmentID uint, commandUUID string) (bool, *OpenframeWindowsWipe, error)
+	// OpenframeCancelWindowsWipe drops a wipe the device has not answered and reports whether it did.
+	OpenframeCancelWindowsWipe(ctx context.Context, wipe OpenframeWindowsWipe) (bool, error)
+	// <<< OPENFRAME(windows-wipe)
+
 	// >>> OPENFRAME(enroll-machine-identity)
 	// OpenframeRefuseSharedHardwareUUID refuses the MDM enrollment of a host whose hardware UUID another host of its team
 	// shares.

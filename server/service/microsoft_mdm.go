@@ -1722,7 +1722,11 @@ func (svc *Service) processGenericAlert(ctx context.Context, messageID string, d
 			if *item.Meta.Type.Content == syncml.AlertUserUnenrollmentRequest {
 
 				// Deleting the device from the list of enrolled device
-				err := svc.ds.MDMWindowsDeleteEnrolledDeviceWithDeviceID(ctx, deviceID)
+				// >>> OPENFRAME(windows-wipe): a wipe lost with the enrollment is recorded as failed — openframe/docs/windows-wipe.md
+				err := svc.openframeFailLostWindowsWipes(ctx, fleet.OpenframeWindowsWipeFilter{MDMDeviceID: deviceID}, func() error {
+					return svc.ds.MDMWindowsDeleteEnrolledDeviceWithDeviceID(ctx, deviceID)
+				})
+				// <<< OPENFRAME(windows-wipe)
 				if err != nil {
 					return fmt.Errorf("unenrolling windows device: %w", err)
 				}
@@ -1837,13 +1841,14 @@ func (svc *Service) processIncomingMDMCmds(ctx context.Context, enrolledDevice *
 
 			if result != nil && result.WipeFailed != nil {
 				// >>> OPENFRAME(windows-mdm-tenant): the wiped host is the device's tenant's — openframe/docs/mysql-multitenancy-feature.md
-				host, err := svc.ds.HostByIdentifier(openframeWindowsMDMPinnedContext(ctx), result.WipeFailed.HostUUID)
+				host, err := svc.openframeWindowsWipedHost(ctx, result.WipeFailed)
 				// <<< OPENFRAME(windows-mdm-tenant)
 				if err != nil {
 					svc.logger.WarnContext(ctx, "failed to look up host for wipe_failed_host activity",
 						"host_uuid", result.WipeFailed.HostUUID, "err", err)
 				} else {
-					if err := svc.NewActivity(ctx, nil, fleet.ActivityTypeWipeFailedHost{
+					// >>> OPENFRAME(windows-wipe): pinned, so the activity carries the device's tenant — openframe/docs/windows-wipe.md
+					if err := svc.NewActivity(openframeWindowsWipeActivityContext(ctx, host.TeamID), nil, fleet.ActivityTypeWipeFailedHost{
 						HostID:          host.ID,
 						HostDisplayName: host.DisplayName(),
 						HostPlatform:    host.Platform,
@@ -1851,16 +1856,20 @@ func (svc *Service) processIncomingMDMCmds(ctx context.Context, enrolledDevice *
 						svc.logger.WarnContext(ctx, "failed to create wipe_failed_host activity",
 							"host_id", host.ID, "err", err)
 					}
+					// <<< OPENFRAME(windows-wipe)
 				}
 			}
 
 			if result != nil && result.WipeSucceeded != nil {
 				// >>> OPENFRAME(windows-mdm-tenant): the wiped host is the device's tenant's — openframe/docs/mysql-multitenancy-feature.md
-				host, err := svc.ds.HostByIdentifier(openframeWindowsMDMPinnedContext(ctx), result.WipeSucceeded.HostUUID)
+				host, err := svc.openframeWindowsWipedHost(ctx, result.WipeSucceeded)
 				// <<< OPENFRAME(windows-mdm-tenant)
 				if err != nil {
 					return ctxerr.Wrap(ctx, err, "wipe succeeded: get host by identifier")
 				}
+				// >>> OPENFRAME(windows-wipe): the device accepted the wipe — openframe/docs/windows-wipe.md
+				svc.openframeRecordWindowsWipeCompleted(ctx, host)
+				// <<< OPENFRAME(windows-wipe)
 				if _, err := svc.ds.BatchCancelAllHostUpcomingActivities(ctx, host.ID); err != nil {
 					return ctxerr.Wrap(ctx, err, "cancel upcoming activities after wipe")
 				}
@@ -2043,6 +2052,12 @@ func (svc *Service) getPendingMDMCmds(ctx context.Context, enrollmentID uint) ([
 	if err != nil {
 		return nil, false, fmt.Errorf("getting incoming cmds %w", err)
 	}
+	// >>> OPENFRAME(windows-wipe): a wipe is checked again before it is sent — openframe/docs/windows-wipe.md
+	pendingCmds, err = svc.openframeSendableWindowsWipes(ctx, enrollmentID, pendingCmds)
+	if err != nil {
+		return nil, false, err
+	}
+	// <<< OPENFRAME(windows-wipe)
 
 	// Converting the pending commands to its target SyncML types
 	var cmds []*mdm_types.SyncMLCmd
@@ -3116,6 +3131,9 @@ func (svc *Service) storeWindowsMDMEnrolledDevice(ctx context.Context, userID st
 	if err := svc.ds.MDMWindowsInsertEnrolledDevice(ctx, enrolledDevice); err != nil {
 		return err
 	}
+	// >>> OPENFRAME(windows-wipe): a wipe queued for the host's other enrollments is recorded as failed — openframe/docs/windows-wipe.md
+	svc.openframeFailReplacedWindowsWipes(ctx, enrolledDevice)
+	// <<< OPENFRAME(windows-wipe)
 
 	// For Azure (automatic) enrollments, hostUUID is empty here because the WSTEP RequestSecurityToken does not carry
 	// any identifier that maps to hosts.uuid. The enrollment row is inserted unlinked; processIncomingMDMCmds asks the

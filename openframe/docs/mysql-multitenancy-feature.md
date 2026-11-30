@@ -272,7 +272,9 @@ enrollment by those keys, so in shared mode each of these paths is held to the t
   request's tenant when the request is pinned; an unpinned one (the profile cron, a device request)
   reaches only an enrollment whose host uuid no host of another tenant has, and an enrollment of the
   host uuid wins over one whose device id merely equals it (`openframeWindowsEnrollmentFence`,
-  `getEnrollmentIDsByHostUUIDDB`, `getEnrollmentIDsByHostUUIDOrDeviceIDDB`);
+  `getEnrollmentIDsByHostUUIDDB`, `getEnrollmentIDsByHostUUIDOrDeviceIDDB`). A wipe is also refused, or
+  cancelled before it is sent, when the uuid does not name one device across all tenants
+  ([windows-wipe.md](windows-wipe.md));
 - the Windows profile reconciler skips a host whose enrollment is of another tenant or whose uuid a
   host of another tenant has (`openframeWindowsReconcileHostsStmt`): profile statuses are keyed by
   uuid alone;
@@ -380,6 +382,10 @@ Flag-parsing / mode-precedence unit tests in `server/fleet/openframe_test.go`. M
 - **Windows MDM challenge state** — upstream stores the SyncML message of a device that has not yet
   authenticated (`saveResponse` in the Challenge state) and resets its nonce; results keyed by a
   command uuid it cannot guess.
+- **A tenant can block or cancel another's Windows wipe** — a tenant that knows another's hardware
+  uuid can enroll a host with it; the other tenant's wipe is then refused, or cancelled when it is
+  still queued, until that host is deleted. Fail-closed on purpose: a wipe that reaches the wrong
+  machine can't be undone ([windows-wipe.md](windows-wipe.md)).
 - **"Instance" means every Fleet on the shared database** — one instance row, one APNs
   certificate, one Android enterprise and one MDM URL for every cluster on that MySQL (seven on
   prod). The MDM URL on the instance row must be an address that serves all of them, not one

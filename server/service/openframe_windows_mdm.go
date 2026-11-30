@@ -113,15 +113,20 @@ func openframeWindowsMDMPinnedContext(ctx context.Context) context.Context {
 // (OpenframeMDMWindowsPrepareEnrollment).
 func (svc *Service) openframeDeleteWindowsDeviceOnReenrollment(ctx context.Context, secTokenMsg *fleet.RequestSecurityToken, mdmDeviceHWID string) error {
 	teamID := openframeWindowsMDMEnrollTeamID(ctx)
+	lost := fleet.OpenframeWindowsWipeFilter{MDMHardwareID: mdmDeviceHWID}
 	if teamID == nil {
-		return svc.ds.MDMWindowsDeleteEnrolledDeviceOnReenrollment(ctx, mdmDeviceHWID)
+		return svc.openframeFailLostWindowsWipes(ctx, lost, func() error {
+			return svc.ds.MDMWindowsDeleteEnrolledDeviceOnReenrollment(ctx, mdmDeviceHWID)
+		})
 	}
 	hostUUID, _ := ctx.Value(openframeWindowsMDMEnrollHostCtxKey{}).(string)
 	deviceID, err := GetContextItem(secTokenMsg, syncml.ReqSecTokenContextItemDeviceID)
 	if err != nil {
 		return err
 	}
-	return svc.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostUUID, mdmDeviceHWID, deviceID, *teamID)
+	return svc.openframeFailLostWindowsWipes(ctx, lost, func() error {
+		return svc.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostUUID, mdmDeviceHWID, deviceID, *teamID)
+	})
 }
 
 // openframeWindowsMDMEnrollContext names the tenant of the host enrolling with this orbit node key.
