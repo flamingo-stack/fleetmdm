@@ -37,8 +37,9 @@ stays readable after a re-enrollment, so NULL in `key_stored_at` does not mean t
   under upstream's conditions; any other host does not, whatever the team's setting is. Lifting never turns
   BitLocker off.
 - **The key** (`SetOrUpdateDiskEncryptionKey`): stored for a host that was ever required, also after the requirement
-  was lifted. On a drive that was already encrypted fleetd removes the other recovery keys before it sends the new
-  one, so a dropped key would leave none that opens the drive.
+  was lifted or the host left MDM. On a drive that was already encrypted fleetd removes the other recovery keys before
+  it sends the new one, so a dropped key would leave none that opens the drive. Outside MDM only a key is taken: an
+  error is refused, as upstream refuses everything.
 - **The status** (`GetMDMWindowsBitLockerStatus`, `os_settings.disk_encryption` in host details): shown on Free for a
   required host, empty for any other. No startup PIN is ever required.
 
@@ -55,7 +56,7 @@ on any platform: the serial can be another machine's, of the tenant or of anothe
 - A host that was deleted and enrolls again is a new host: it is not required, and its archived key stays under the old
   host and is not found. Requiring the new host makes fleetd send a new key.
 - fleetd sends again a key that Fleet did not take only while the host is told to encrypt. A key that failed to
-  reach Fleet is lost if the requirement is lifted before the next try.
+  reach Fleet is lost if the requirement is lifted, or the host leaves MDM, before the next try.
 - The result is written after the key, not with it. Its write is retried on a deadlock or a lock timeout; if it
   fails, `key_stored_at` stays as it was until the next key.
 - Reading a key needs Windows MDM to be on for the tenant (`VerifyMDMWindowsConfigured`), as upstream.

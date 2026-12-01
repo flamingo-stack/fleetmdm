@@ -79,6 +79,16 @@ func (svc *Service) openframeAcceptsDiskEncryptionKey(ctx context.Context, host 
 	return asked.EverRequired, nil
 }
 
+// openframeAcceptsKeyOutsideMDM reports whether a key is stored for a host that is not in MDM: it may have left MDM while
+// fleetd was sending the key, and fleetd sends it again only while it is told to encrypt. Errors are not taken.
+func (svc *Service) openframeAcceptsKeyOutsideMDM(ctx context.Context, host *fleet.Host, encryptionKey, clientError string) (bool, error) {
+	if encryptionKey == "" || clientError != "" ||
+		!fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || host.FleetPlatform() != "windows" {
+		return false, nil
+	}
+	return svc.openframeAcceptsDiskEncryptionKey(ctx, host)
+}
+
 func (svc *Service) openframeRecordDiskEncryptionResult(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error {
 	if !fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || host.FleetPlatform() != "windows" {
 		return nil

@@ -1374,7 +1374,15 @@ func (svc *Service) SetOrUpdateDiskEncryptionKey(ctx context.Context, encryption
 	}
 
 	if !connected {
-		return badRequest("host is not enrolled with fleet")
+		// >>> OPENFRAME(windows-disk-encryption): in OpenFrame mode a key is taken outside MDM, too, if the host was ever required to encrypt — openframe/docs/windows-disk-encryption.md
+		accepts, err := svc.openframeAcceptsKeyOutsideMDM(ctx, host, encryptionKey, clientError)
+		if err != nil {
+			return err
+		}
+		if !accepts {
+			return badRequest("host is not enrolled with fleet")
+		}
+		// <<< OPENFRAME(windows-disk-encryption)
 	}
 
 	// Only archive the key if disk encryption is enabled for this host (team/globally)

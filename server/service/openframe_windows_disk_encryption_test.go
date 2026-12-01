@@ -217,6 +217,76 @@ func TestOpenframeDiskEncryptionKeyResult(t *testing.T) {
 	require.False(t, ds.OpenframeRecordDiskEncryptionResultFuncInvoked)
 }
 
+func TestOpenframeDiskEncryptionKeyOutsideMDM(t *testing.T) {
+	ds := new(mock.Store)
+	cfg := config.TestConfig()
+	cfg.MDM.WindowsWSTEPIdentityCert = "testdata/server.pem"
+	cfg.MDM.WindowsWSTEPIdentityKey = "testdata/server.key"
+	svc, ctx := newTestServiceWithConfig(t, ds, cfg, nil, nil)
+	openframe := fleet.NewOpenframeModeContext(ctx)
+	var asked fleet.OpenframeDiskEncryption
+	var askedErr error
+	ds.IsHostConnectedToFleetMDMFunc = func(context.Context, *fleet.Host) (bool, error) { return false, nil }
+	ds.OpenframeHostDiskEncryptionFunc = func(context.Context, *fleet.Host) (fleet.OpenframeDiskEncryption, error) {
+		return asked, askedErr
+	}
+	ds.TeamMDMConfigFunc = func(context.Context, uint) (*fleet.TeamMDM, error) {
+		return &fleet.TeamMDM{EnableDiskEncryption: true}, nil
+	}
+	ds.SetOrUpdateHostDiskEncryptionKeyFunc = func(_ context.Context, _ *fleet.Host, key, clientError string, decryptable *bool) (bool, error) {
+		require.NotEmpty(t, key)
+		require.Empty(t, clientError)
+		require.Equal(t, new(true), decryptable)
+		return false, nil
+	}
+	ds.OpenframeRecordDiskEncryptionResultFunc = func(_ context.Context, _ *fleet.Host, clientError string, keyStored bool) error {
+		require.Empty(t, clientError)
+		require.True(t, keyStored)
+		return nil
+	}
+	required := fleet.OpenframeDiskEncryption{Required: true, EverRequired: true}
+
+	for _, c := range []struct {
+		name             string
+		ctx              context.Context
+		platform         string
+		asked            fleet.OpenframeDiskEncryption
+		key, clientError string
+		stored           bool
+	}{
+		{"required", openframe, "windows", required, "123456", "", true},
+		{"lifted", openframe, "windows", fleet.OpenframeDiskEncryption{EverRequired: true}, "123456", "", true},
+		{"never required", openframe, "windows", fleet.OpenframeDiskEncryption{}, "123456", "", false},
+		{"error", openframe, "windows", required, "", "no TPM found", false},
+		{"key with an error", openframe, "windows", required, "123456", "no TPM found", false},
+		{"neither", openframe, "windows", required, "", "", false},
+		{"another platform", openframe, "darwin", required, "123456", "", false},
+		{"upstream", ctx, "windows", required, "123456", "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			asked = c.asked
+			ds.SetOrUpdateHostDiskEncryptionKeyFuncInvoked = false
+			ds.OpenframeRecordDiskEncryptionResultFuncInvoked = false
+			host := &fleet.Host{ID: 1, Platform: c.platform, TeamID: new(uint(7))}
+
+			err := svc.SetOrUpdateDiskEncryptionKey(hostctx.NewContext(c.ctx, host), c.key, c.clientError)
+
+			if c.stored {
+				require.NoError(t, err)
+			} else {
+				var badRequest *fleet.BadRequestError
+				require.ErrorAs(t, err, &badRequest)
+			}
+			require.Equal(t, c.stored, ds.SetOrUpdateHostDiskEncryptionKeyFuncInvoked)
+			require.Equal(t, c.stored, ds.OpenframeRecordDiskEncryptionResultFuncInvoked)
+		})
+	}
+
+	askedErr = errors.New("database is down")
+	host := &fleet.Host{ID: 1, Platform: "windows", TeamID: new(uint(7))}
+	require.ErrorIs(t, svc.SetOrUpdateDiskEncryptionKey(hostctx.NewContext(openframe, host), "123456", ""), askedErr)
+}
+
 func TestOpenframeDiskEncryptionStatusOnFree(t *testing.T) {
 	ds := new(mock.Store)
 	svc := &Service{ds: ds, logger: slog.New(slog.DiscardHandler)}
