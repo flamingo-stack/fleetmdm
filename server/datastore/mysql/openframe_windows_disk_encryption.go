@@ -33,8 +33,10 @@ func (ds *Datastore) OpenframeSetHostsDiskEncryption(ctx context.Context, hostID
 		selectHosts += ` AND team_id = ?`
 	}
 
+	unique := slices.Compact(slices.Sorted(slices.Values(hostIDs)))
+
 	var applied uint
-	for batch := range slices.Chunk(hostIDs, openframeDiskEncryptionBatchSize) {
+	for batch := range slices.Chunk(unique, openframeDiskEncryptionBatchSize) {
 		args := []any{batch}
 		if pinned {
 			args = append(args, teamID)

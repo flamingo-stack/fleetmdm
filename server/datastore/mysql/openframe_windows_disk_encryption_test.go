@@ -87,11 +87,14 @@ func TestOpenframeDiskEncryptionWithoutTenant(t *testing.T) {
 func TestOpenframeDiskEncryptionMoreHostsThanABatch(t *testing.T) {
 	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
 	a, b := f.host(t, "de-a", "uuid-de-a", f.teamA.ID), f.host(t, "de-b", "uuid-de-b", f.teamA.ID)
+	const inSecondBatch = 2000000
+	f.exec(t, `UPDATE hosts SET id = ? WHERE id = ?`, inSecondBatch, b.ID)
+	b.ID = inSecondBatch
 	ids := []uint{a.ID}
 	for i := range uint(openframeDiskEncryptionBatchSize) {
 		ids = append(ids, 900000+i)
 	}
-	ids = append(ids, b.ID)
+	ids = append(ids, b.ID, a.ID)
 	ctx := openframeDiskEncryptionCtx(t.Context(), f.teamA.ID)
 
 	n, err := f.ds.OpenframeSetHostsDiskEncryption(ctx, ids, true)

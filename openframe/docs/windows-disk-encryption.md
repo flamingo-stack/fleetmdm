@@ -52,6 +52,8 @@ on any platform: the serial can be another machine's, of the tenant or of anothe
 
 ## Known limits
 
+- A host that was deleted and enrolls again is a new host: it is not required, and its archived key stays under the old
+  host and is not found. Requiring the new host makes fleetd send a new key.
 - fleetd sends again a key that Fleet did not take only while the host is told to encrypt. A key that failed to
   reach Fleet is lost if the requirement is lifted before the next try.
 - The result is written after the key, not with it. Its write is retried on a deadlock or a lock timeout; if it
