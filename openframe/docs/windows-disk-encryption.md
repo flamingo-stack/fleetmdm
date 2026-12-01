@@ -24,10 +24,12 @@ The same row keeps what fleetd reported, without the key, so that the table can 
 `host_disk_encryption_keys`, which holds the keys, never has to be:
 
 - `client_error`: fleetd's last error, empty when there is none. A failing fleetd reports it again every config cycle;
-  a repeated error changes nothing in the row. Cleared where upstream deletes the key row: MDM re-enrollment and team
-  change. Lifting the requirement keeps it.
-- `key_stored_at`: when the host's last key was stored, NULL before the first. It stays after an error, MDM
-  re-enrollment or lifting: Fleet still returns the key from its archive.
+  a repeated error changes nothing in the row.
+- `key_stored_at`: when the host's last key was stored, NULL before the first. An error keeps it.
+
+Both are cleared where upstream deletes the key row, MDM re-enrollment and team change: after a wipe or a reinstall the
+disk is another one. A required host's fleetd then sends a new key. Lifting the requirement keeps both. The archived key
+stays readable after a re-enrollment, so NULL in `key_stored_at` does not mean that Fleet has no key.
 
 ## What follows it
 

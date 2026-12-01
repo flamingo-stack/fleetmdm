@@ -382,10 +382,10 @@ func bulkDeleteHostDiskEncryptionKeysDB(ctx context.Context, tx sqlx.ExtContext,
 	}
 
 	_, err = tx.ExecContext(ctx, deleteStmt, deleteArgs...)
-	// >>> OPENFRAME(windows-disk-encryption): the error goes with the key — openframe/docs/windows-disk-encryption.md
+	// >>> OPENFRAME(windows-disk-encryption): the result goes with the key — openframe/docs/windows-disk-encryption.md
 	if err != nil {
 		return err
 	}
-	return openframeClearDiskEncryptionErrors(ctx, tx, hostIDs)
+	return openframeClearDiskEncryptionResults(ctx, tx, hostIDs)
 	// <<< OPENFRAME(windows-disk-encryption)
 }

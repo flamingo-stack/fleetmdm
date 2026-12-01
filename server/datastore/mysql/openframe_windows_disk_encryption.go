@@ -121,18 +121,18 @@ func (ds *Datastore) OpenframeRecordDiskEncryptionResult(ctx context.Context, ho
 	})
 }
 
-// openframeClearDiskEncryptionErrors follows upstream where it deletes the hosts' key rows, which hold the error, too.
-// The time the key was stored stays: the key can still be read from the archive.
-func openframeClearDiskEncryptionErrors(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint) error {
+// openframeClearDiskEncryptionResults follows upstream where it deletes the hosts' key rows: the disk may be another one
+// by then. fleetd of a required host sends a new key.
+func openframeClearDiskEncryptionResults(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint) error {
 	if !openframeWindowsDiskEncryptionEnabled(ctx) || len(hostIDs) == 0 {
 		return nil
 	}
-	stmt, args, err := sqlx.In(`UPDATE openframe_host_disk_encryption SET client_error = '' WHERE host_id IN (?)`, hostIDs)
+	stmt, args, err := sqlx.In(`UPDATE openframe_host_disk_encryption SET client_error = '', key_stored_at = NULL WHERE host_id IN (?)`, hostIDs)
 	if err != nil {
-		return ctxerr.Wrap(ctx, err, "build the cleared disk encryption errors")
+		return ctxerr.Wrap(ctx, err, "build the cleared disk encryption results")
 	}
 	_, err = tx.ExecContext(ctx, stmt, args...)
-	return ctxerr.Wrap(ctx, err, "clear the disk encryption errors")
+	return ctxerr.Wrap(ctx, err, "clear the disk encryption results")
 }
 
 // openframeDiskEncryptionConfig replaces the team's setting with the host's own requirement in OpenFrame mode. A

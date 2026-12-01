@@ -278,13 +278,15 @@ func TestOpenframeDiskEncryptionResult(t *testing.T) {
 	require.Nil(t, row.KeyStoredAt)
 }
 
-func TestOpenframeDiskEncryptionErrorGoesWithTheKey(t *testing.T) {
+func TestOpenframeDiskEncryptionResultGoesWithTheKey(t *testing.T) {
 	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
 	h, other := f.host(t, "de-a", "uuid-de-a", f.teamA.ID), f.host(t, "de-b", "uuid-de-b", f.teamA.ID)
 	ctx := openframeDiskEncryptionCtx(t.Context(), f.teamA.ID)
 	_, err := f.ds.OpenframeSetHostsDiskEncryption(ctx, []uint{h.ID, other.ID}, true)
 	require.NoError(t, err)
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, other, "", true))
 	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, other, "other", false))
+	untouched := f.diskEncryptionRow(t, other)
 
 	for _, c := range []struct {
 		name  string
@@ -298,17 +300,18 @@ func TestOpenframeDiskEncryptionErrorGoesWithTheKey(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "", true))
 			require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "no TPM found", false))
-			stored := f.diskEncryptionRow(t, h).KeyStoredAt
-			require.NotNil(t, stored)
+			failed := f.diskEncryptionRow(t, h)
+			require.NotNil(t, failed.KeyStoredAt)
 
 			require.NoError(t, c.clear(t.Context()))
-			require.Equal(t, "no TPM found", f.diskEncryptionRow(t, h).ClientError, "upstream outside OpenFrame mode")
+			require.Equal(t, failed, f.diskEncryptionRow(t, h), "upstream outside OpenFrame mode")
 
 			require.NoError(t, c.clear(ctx))
 			row := f.diskEncryptionRow(t, h)
 			require.Empty(t, row.ClientError)
-			require.Equal(t, stored, row.KeyStoredAt)
-			require.Equal(t, "other", f.diskEncryptionRow(t, other).ClientError)
+			require.Nil(t, row.KeyStoredAt)
+			require.Equal(t, untouched, f.diskEncryptionRow(t, other))
+			f.requireAsked(t, h, true, true)
 		})
 	}
 }
