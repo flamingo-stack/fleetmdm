@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"strconv"
 
@@ -247,7 +248,8 @@ func (svc *Service) openframeWindowsWSTEPCertificate(ctx context.Context, teamID
 }
 
 // openframeValidateWindowsMDM checks mdm.windows_server_url on a config change. In shared mode
-// a tenant can't turn Windows MDM on, or keep it on, without the address.
+// a tenant can't turn Windows MDM on without the address, and an address can be changed but not cleared: the
+// next one would be the tenant's first again and turn Windows MDM back on.
 func openframeValidateWindowsMDM(oldMdm, mdm *fleet.MDM, shared bool, invalid *fleet.InvalidArgumentError) {
 	changed := mdm.WindowsServerURL != oldMdm.WindowsServerURL
 	if changed && mdm.WindowsServerURL != "" {
@@ -256,9 +258,63 @@ func openframeValidateWindowsMDM(oldMdm, mdm *fleet.MDM, shared bool, invalid *f
 		}
 	}
 	turnedOn := mdm.WindowsEnabledAndConfigured && !oldMdm.WindowsEnabledAndConfigured
-	if shared && mdm.WindowsEnabledAndConfigured && mdm.WindowsServerURL == "" && (turnedOn || changed) {
+	switch {
+	case !shared || mdm.WindowsServerURL != "":
+	case changed:
+		invalid.Append("mdm.windows_server_url", "Couldn't clear the tenant's Windows MDM address. It can only be changed.")
+	case turnedOn:
 		invalid.Append("mdm.windows_server_url", "Couldn't turn on Windows MDM. Set the tenant's Windows MDM address first.")
 	}
+}
+
+// openframeTenantNeverHad is true when the pinned tenant's stored config has no value for a field upstream
+// requires on every config update. EnsureOpenframeTeamID seeds a tenant row without an org name and a
+// server URL, and nothing sets them later.
+func openframeTenantNeverHad(ctx context.Context, stored string) bool {
+	_, pinned := fleet.OpenframeTeamID(ctx)
+	return pinned && stored == ""
+}
+
+type openframeSharedModeCtxKey struct{}
+
+// openframeSharedMode is fleet.IsOpenframeSharedMode, which tests override on the context.
+func openframeSharedMode(ctx context.Context) bool {
+	if shared, ok := ctx.Value(openframeSharedModeCtxKey{}).(bool); ok {
+		return shared
+	}
+	return fleet.IsOpenframeSharedMode()
+}
+
+// openframeTurnOnWindowsMDMWithFirstAddress turns Windows MDM on in the pinned tenant's config with the
+// update that gives the tenant its first Windows MDM address, when Windows MDM is on for the instance and
+// the update doesn't set it itself. Later updates never do: a tenant that turned it off stays off, and so
+// does one whose address came before the instance's flag.
+func (svc *Service) openframeTurnOnWindowsMDMWithFirstAddress(ctx context.Context, payload []byte, oldMdm, mdm *fleet.MDM) error {
+	if _, pinned := fleet.OpenframeTeamID(ctx); !pinned || !openframeSharedMode(ctx) {
+		return nil
+	}
+	if oldMdm.WindowsServerURL != "" || mdm.WindowsServerURL == "" {
+		return nil
+	}
+	var update struct {
+		MDM struct {
+			WindowsEnabledAndConfigured *bool `json:"windows_enabled_and_configured"`
+		} `json:"mdm"`
+	}
+	if err := json.Unmarshal(payload, &update); err != nil {
+		return ctxerr.Wrap(ctx, err, "decoding the config update")
+	}
+	if update.MDM.WindowsEnabledAndConfigured != nil {
+		return nil
+	}
+	instance, err := svc.ds.AppConfig(fleet.NewOpenframeInstanceConfigContext(ctx))
+	if err != nil {
+		return ctxerr.Wrap(ctx, err, "reading the instance config")
+	}
+	if instance.MDM.WindowsEnabledAndConfigured {
+		mdm.WindowsEnabledAndConfigured = true
+	}
+	return nil
 }
 
 // <<< OPENFRAME(windows-mdm-tenant)

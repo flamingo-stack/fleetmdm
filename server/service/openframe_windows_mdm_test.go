@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fleetdm/fleet/v4/server/config"
+	"github.com/fleetdm/fleet/v4/server/contexts/viewer"
 	"github.com/fleetdm/fleet/v4/server/fleet"
 	"github.com/fleetdm/fleet/v4/server/mdm"
 	microsoft_mdm "github.com/fleetdm/fleet/v4/server/mdm/microsoft"
@@ -331,6 +333,10 @@ func TestOpenframeValidateWindowsMDM(t *testing.T) {
 		{"turn on with address", fleet.MDM{}, fleet.MDM{WindowsEnabledAndConfigured: true, WindowsServerURL: "https://acme.example.com/mdm"}, true, false},
 		{"turn on without address", fleet.MDM{}, fleet.MDM{WindowsEnabledAndConfigured: true}, true, true},
 		{"turn on without address outside shared mode", fleet.MDM{}, fleet.MDM{WindowsEnabledAndConfigured: true}, false, false},
+		{"clear address while off", fleet.MDM{WindowsServerURL: "https://acme.example.com/mdm"}, fleet.MDM{}, true, true},
+		{"clear address outside shared mode", fleet.MDM{WindowsServerURL: "https://acme.example.com/mdm"}, fleet.MDM{}, false, false},
+		{"change address", fleet.MDM{WindowsServerURL: "https://acme.example.com/mdm"}, fleet.MDM{WindowsServerURL: "https://acme2.example.com/mdm"}, true, false},
+		{"clear address and turn off at once", fleet.MDM{WindowsEnabledAndConfigured: true, WindowsServerURL: "https://acme.example.com/mdm"}, fleet.MDM{}, true, true},
 		{"clear address while on", fleet.MDM{WindowsEnabledAndConfigured: true, WindowsServerURL: "https://acme.example.com/mdm"}, fleet.MDM{WindowsEnabledAndConfigured: true}, true, true},
 		{"unrelated change on a row without address", fleet.MDM{WindowsEnabledAndConfigured: true}, fleet.MDM{WindowsEnabledAndConfigured: true, AppleServerURL: "x"}, true, false},
 		{"http address", fleet.MDM{}, fleet.MDM{WindowsServerURL: "http://acme.example.com/mdm"}, true, true},
@@ -344,4 +350,146 @@ func TestOpenframeValidateWindowsMDM(t *testing.T) {
 			require.Equal(t, c.invalid, invalid.HasErrors(), invalid.Error())
 		})
 	}
+}
+
+func TestOpenframeModifyAppConfigOfSeededTenant(t *testing.T) {
+	const orgName, serverURL = "Acme", "https://acme.example.com"
+	seeded := func() *fleet.AppConfig { return fleet.OpenframeDefaultAppConfig() }
+	configured := func() *fleet.AppConfig {
+		cfg := fleet.OpenframeDefaultAppConfig()
+		cfg.OrgInfo.OrgName = orgName
+		cfg.ServerSettings.ServerURL = serverURL
+		return cfg
+	}
+	address := `{"mdm":{"windows_server_url":"https://acme.example.com/mdm"}}`
+	cases := []struct {
+		name    string
+		stored  *fleet.AppConfig
+		pinned  bool
+		patch   string
+		invalid []string
+	}{
+		{"seeded tenant takes the address", seeded(), true, address, nil},
+		{"seeded tenant turns Windows MDM on", seeded(), true, `{"mdm":{"windows_enabled_and_configured":true}}`, nil},
+		{"unpinned row without them is refused", seeded(), false, address, []string{"org_name", "server_url"}},
+		{"tenant can't clear its org name", configured(), true, `{"org_info":{"org_name":""}}`, []string{"org_name"}},
+		{"tenant can't clear its server URL", configured(), true, `{"server_settings":{"server_url":""}}`, []string{"server_url"}},
+		{"seeded tenant can't set a bad server URL", seeded(), true, `{"server_settings":{"server_url":"nope"}}`, []string{"server_url"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ds := new(mock.Store)
+			cfg := config.TestConfig()
+			cfg.MDM.WindowsWSTEPIdentityCert = "testdata/server.pem"
+			cfg.MDM.WindowsWSTEPIdentityKey = "testdata/server.key"
+			svc, ctx := newTestServiceWithConfig(t, ds, cfg, nil, nil)
+			ctx = viewer.NewContext(ctx, viewer.Viewer{User: &fleet.User{GlobalRole: new(fleet.RoleAdmin)}})
+			if c.pinned {
+				ctx = fleet.NewOpenframeTeamContext(ctx, openframeTestTeamA)
+			}
+			stored := c.stored
+			ds.AppConfigFunc = func(context.Context) (*fleet.AppConfig, error) { return stored.Copy(), nil }
+			ds.SaveAppConfigFunc = func(_ context.Context, conf *fleet.AppConfig) error {
+				stored = conf.Copy()
+				return nil
+			}
+			ds.ListABMTokensFunc = func(context.Context) ([]*fleet.ABMToken, error) { return nil, nil }
+			ds.ListVPPTokensFunc = func(context.Context) ([]*fleet.VPPTokenDB, error) { return nil, nil }
+
+			_, err := svc.ModifyAppConfig(ctx, []byte(c.patch), fleet.ApplySpecOptions{})
+
+			if c.invalid == nil {
+				require.NoError(t, err)
+				require.True(t, ds.SaveAppConfigFuncInvoked)
+				return
+			}
+			var invalid *fleet.InvalidArgumentError
+			require.ErrorAs(t, err, &invalid)
+			var names []string
+			for _, e := range invalid.Invalid() {
+				names = append(names, e["name"])
+			}
+			require.Equal(t, c.invalid, names)
+			require.False(t, ds.SaveAppConfigFuncInvoked)
+		})
+	}
+}
+
+func TestOpenframeFirstWindowsAddressTurnsWindowsMDMOn(t *testing.T) {
+	const address = "https://acme.example.com/mdm"
+	setAddress := `{"mdm":{"windows_server_url":"` + address + `"}}`
+	type test struct {
+		name     string
+		stored   fleet.MDM
+		instance bool
+		shared   bool
+		pinned   bool
+		patch    string
+		want     bool
+	}
+	cases := []test{
+		{"first address", fleet.MDM{}, true, true, true, setAddress, true},
+		{"Windows MDM off for the instance", fleet.MDM{}, false, true, true, setAddress, false},
+		{"same address again after the tenant turned it off", fleet.MDM{WindowsServerURL: address}, true, true, true, setAddress, false},
+		{"new address after the tenant turned it off", fleet.MDM{WindowsServerURL: "https://old.example.com/mdm"}, true, true, true, setAddress, false},
+		{"first address with Windows MDM off", fleet.MDM{}, true, true, true, `{"mdm":{"windows_enabled_and_configured":false,"windows_server_url":"` + address + `"}}`, false},
+		{"first address with Windows MDM on, off for the instance", fleet.MDM{}, false, true, true, `{"mdm":{"windows_enabled_and_configured":true,"windows_server_url":"` + address + `"}}`, true},
+		{"update without an address", fleet.MDM{}, true, true, true, `{"org_info":{"org_name":"Acme"}}`, false},
+		{"outside shared mode", fleet.MDM{}, true, false, true, setAddress, false},
+		{"unpinned", fleet.MDM{}, true, true, false, setAddress, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ds := new(mock.Store)
+			svc, ctx := newTestServiceWithConfig(t, ds, config.TestConfig(), nil, nil)
+			ctx = viewer.NewContext(ctx, viewer.Viewer{User: &fleet.User{GlobalRole: new(fleet.RoleAdmin)}})
+			ctx = context.WithValue(ctx, openframeSharedModeCtxKey{}, c.shared)
+			if c.pinned {
+				ctx = fleet.NewOpenframeTeamContext(ctx, openframeTestTeamA)
+			}
+			stored := fleet.OpenframeDefaultAppConfig()
+			stored.OrgInfo.OrgName = "Acme"
+			stored.ServerSettings.ServerURL = "https://acme.example.com"
+			stored.MDM.WindowsServerURL = c.stored.WindowsServerURL
+			ds.AppConfigFunc = func(ctx context.Context) (*fleet.AppConfig, error) {
+				if fleet.OpenframeInstanceConfigFromContext(ctx) {
+					return &fleet.AppConfig{MDM: fleet.MDM{WindowsEnabledAndConfigured: c.instance}}, nil
+				}
+				return stored.Copy(), nil
+			}
+			ds.SaveAppConfigFunc = func(_ context.Context, conf *fleet.AppConfig) error {
+				stored = conf.Copy()
+				return nil
+			}
+			ds.ListABMTokensFunc = func(context.Context) ([]*fleet.ABMToken, error) { return nil, nil }
+			ds.ListVPPTokensFunc = func(context.Context) ([]*fleet.VPPTokenDB, error) { return nil, nil }
+
+			_, err := svc.ModifyAppConfig(ctx, []byte(c.patch), fleet.ApplySpecOptions{})
+
+			require.NoError(t, err)
+			require.True(t, ds.SaveAppConfigFuncInvoked)
+			require.Equal(t, c.want, stored.MDM.WindowsEnabledAndConfigured)
+		})
+	}
+
+	t.Run("bad first address saves nothing", func(t *testing.T) {
+		ds := new(mock.Store)
+		svc, ctx := newTestServiceWithConfig(t, ds, config.TestConfig(), nil, nil)
+		ctx = viewer.NewContext(ctx, viewer.Viewer{User: &fleet.User{GlobalRole: new(fleet.RoleAdmin)}})
+		ctx = context.WithValue(ctx, openframeSharedModeCtxKey{}, true)
+		ctx = fleet.NewOpenframeTeamContext(ctx, openframeTestTeamA)
+		ds.AppConfigFunc = func(ctx context.Context) (*fleet.AppConfig, error) {
+			cfg := fleet.OpenframeDefaultAppConfig()
+			cfg.MDM.WindowsEnabledAndConfigured = fleet.OpenframeInstanceConfigFromContext(ctx)
+			return cfg, nil
+		}
+		ds.ListABMTokensFunc = func(context.Context) ([]*fleet.ABMToken, error) { return nil, nil }
+		ds.ListVPPTokensFunc = func(context.Context) ([]*fleet.VPPTokenDB, error) { return nil, nil }
+
+		_, err := svc.ModifyAppConfig(ctx, []byte(`{"mdm":{"windows_server_url":"http://acme.example.com/mdm"}}`), fleet.ApplySpecOptions{})
+
+		var invalid *fleet.InvalidArgumentError
+		require.ErrorAs(t, err, &invalid)
+		require.False(t, ds.SaveAppConfigFuncInvoked)
+	})
 }

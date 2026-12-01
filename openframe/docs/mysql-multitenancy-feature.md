@@ -233,7 +233,9 @@ and a malformed URL or flag stops the boot.
 Windows MDM runs per tenant. Each tenant has its own public Windows MDM address,
 `mdm.windows_server_url` on its tenant row (`https://<tenant domain>/mdm`, an https URL with a valid
 host and no query, fragment, credentials or whitespace; `server/fleet/openframe_windows_mdm.go`),
-written by OpenFrame. Every Windows MDM URL is built from it
+written by OpenFrame. A tenant row is seeded without an org name and a server URL, so a pinned config
+update accepts them empty as long as the row never had them (`openframeTenantNeverHad`); a tenant that
+has them still can't clear them. Every Windows MDM URL is built from it
 (`server/service/openframe_windows_mdm.go`): the discovery URL in the pinned orbit config; the policy
 and enroll URLs of discovery, which the middleware pins by the gateway's `X-Tenant-Id` (the only
 device route under `/api/mdm/` that is pinned: it carries no credential and is reached only on the
@@ -296,8 +298,8 @@ and needing such a shared uuid: the host list's `connected_to_fleet` filter and 
 
 A device moved to another tenant enrolls there once the old tenant deletes its host. Outside shared mode `team_id` stays NULL and every query is upstream's. Shared mode never
 falls back to the server URL, which on a tenant row is the internal address: a tenant without the
-address isn't told to enroll, and turning Windows MDM on, or clearing the address while it is on, is
-refused. Shared mode enrolls only through the agent (programmatic enrollment); automatic (Entra)
+address isn't told to enroll, turning Windows MDM on is refused without it, and an address can be
+changed but not cleared. Shared mode enrolls only through the agent (programmatic enrollment); automatic (Entra)
 enrollment carries no host and is refused.
 
 Each tenant also has its own WSTEP pair (the CA that signs its Windows device certificates and
@@ -321,7 +323,11 @@ missing or a WSTEP pair is also configured through the usual settings
 Windows MDM has two switches in shared mode: the instance row's flag, read by the unpinned Windows
 device routes (`VerifyMDMWindowsConfigured`) and the Windows profile cron, which only this env sets;
 and each tenant row's flag, set by the tenant's own config update and read by its pinned orbit config
-and its pinned discovery, which tells that tenant's hosts to enroll or unenroll. A tenant that turns
+and its pinned discovery, which tells that tenant's hosts to enroll or unenroll. The update that gives
+the tenant its first `mdm.windows_server_url` also turns its flag on when the instance's is on
+and the update doesn't set the flag itself (`openframeTurnOnWindowsMDMWithFirstAddress`). No later update does: a tenant that turned Windows MDM off
+stays off, and a tenant whose address came before the instance's flag has to be turned on by its own
+config update, so set the instance's flag before the addresses are written. A tenant that turns
 Windows MDM off clears only its own hosts' `host_mdm_windows_profiles` rows
 (`CleanupAllHostMDMProfilesForPlatform`, `server/datastore/mysql/mdm.go`); unpinned, the cleanup stays
 instance-wide as upstream.
