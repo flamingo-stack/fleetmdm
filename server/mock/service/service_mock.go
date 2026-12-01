@@ -776,6 +776,8 @@ type BatchSetMDMProfilesFunc func(ctx context.Context, teamID *uint, teamName *s
 
 type LinuxHostDiskEncryptionStatusFunc func(ctx context.Context, host fleet.Host) (fleet.HostMDMDiskEncryption, error)
 
+type OpenframeSetHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uint, required bool) (uint, error)
+
 type GetMDMLinuxProfilesSummaryFunc func(ctx context.Context, teamId *uint) (fleet.MDMProfilesSummary, error)
 
 type NewMDMAndroidConfigProfileFunc func(ctx context.Context, teamID uint, profileName string, data []byte, labelsInclude []string, labelsMembershipMode fleet.MDMLabelsMode, labelsExcludeAny []string) (*fleet.MDMAndroidConfigProfile, error)
@@ -2092,6 +2094,9 @@ type Service struct {
 
 	LinuxHostDiskEncryptionStatusFunc        LinuxHostDiskEncryptionStatusFunc
 	LinuxHostDiskEncryptionStatusFuncInvoked bool
+
+	OpenframeSetHostsDiskEncryptionFunc        OpenframeSetHostsDiskEncryptionFunc
+	OpenframeSetHostsDiskEncryptionFuncInvoked bool
 
 	GetMDMLinuxProfilesSummaryFunc        GetMDMLinuxProfilesSummaryFunc
 	GetMDMLinuxProfilesSummaryFuncInvoked bool
@@ -5013,6 +5018,13 @@ func (s *Service) LinuxHostDiskEncryptionStatus(ctx context.Context, host fleet.
 	s.LinuxHostDiskEncryptionStatusFuncInvoked = true
 	s.mu.Unlock()
 	return s.LinuxHostDiskEncryptionStatusFunc(ctx, host)
+}
+
+func (s *Service) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error) {
+	s.mu.Lock()
+	s.OpenframeSetHostsDiskEncryptionFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeSetHostsDiskEncryptionFunc(ctx, hostIDs, required)
 }
 
 func (s *Service) GetMDMLinuxProfilesSummary(ctx context.Context, teamId *uint) (fleet.MDMProfilesSummary, error) {

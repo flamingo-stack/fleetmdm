@@ -587,6 +587,7 @@ var hostRefs = []string{
 	"host_disks",
 	"host_updates",
 	"host_disk_encryption_keys",
+	"openframe_host_disk_encryption", // OPENFRAME(windows-disk-encryption)
 	"host_software_installed_paths",
 	"host_software_windows_details", // OPENFRAME(software-windows-details)
 	"query_results",

@@ -1773,7 +1773,9 @@ func (svc *Service) getHostDetails(ctx context.Context, host *fleet.Host, opts f
 				break
 			}
 
-			if license.IsPremium(ctx) {
+			// >>> OPENFRAME(windows-disk-encryption): Free shows the status in OpenFrame mode — openframe/docs/windows-disk-encryption.md
+			if openframeShowsBitLockerStatus(ctx) {
+				// <<< OPENFRAME(windows-disk-encryption)
 				// we include disk encryption status only for premium so initialize it to default struct
 				host.MDM.OSSettings.DiskEncryption = fleet.HostMDMDiskEncryption{}
 				// ensure host mdm info is loaded (we don't know if our caller populated it)

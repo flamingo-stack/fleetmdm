@@ -1,0 +1,151 @@
+// >>> OPENFRAME(windows-disk-encryption): BitLocker required per host on Fleet Free — openframe/docs/windows-disk-encryption.md
+
+package mysql
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/fleetdm/fleet/v4/server/contexts/ctxerr"
+	"github.com/fleetdm/fleet/v4/server/fleet"
+	"github.com/jmoiron/sqlx"
+)
+
+const openframeDiskEncryptionBatchSize = 1000
+
+func openframeWindowsDiskEncryptionEnabled(ctx context.Context) bool {
+	return fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || openframeSharedMode(ctx)
+}
+
+// OpenframeSetHostsDiskEncryption requires the Windows hosts among hostIDs to encrypt, or lifts that, and returns how
+// many hosts it applied to. Hosts of another tenant and of other platforms are dropped. Lifting keeps the row of a host
+// that has one and adds none. A call that failed midway can be repeated.
+func (ds *Datastore) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error) {
+	teamID, pinned := fleet.OpenframeTeamID(ctx)
+	if openframeSharedMode(ctx) && !pinned {
+		return 0, ctxerr.New(ctx, "disk encryption requirement without a tenant in shared mode")
+	}
+	selectHosts := `SELECT id, team_id FROM hosts WHERE id IN (?) AND platform = 'windows'`
+	if pinned {
+		selectHosts += ` AND team_id = ?`
+	}
+
+	var applied uint
+	for batch := range slices.Chunk(hostIDs, openframeDiskEncryptionBatchSize) {
+		args := []any{batch}
+		if pinned {
+			args = append(args, teamID)
+		}
+		stmt, args, err := sqlx.In(selectHosts, args...)
+		if err != nil {
+			return 0, ctxerr.Wrap(ctx, err, "build the Windows hosts query")
+		}
+		var hosts []openframeDiskEncryptionHost
+		if err := sqlx.SelectContext(ctx, ds.writer(ctx), &hosts, stmt, args...); err != nil {
+			return 0, ctxerr.Wrap(ctx, err, "select the Windows hosts")
+		}
+		if len(hosts) == 0 {
+			continue
+		}
+		write := ds.openframeLiftDiskEncryption
+		if required {
+			write = ds.openframeRequireDiskEncryption
+		}
+		if err := write(ctx, hosts); err != nil {
+			return 0, err
+		}
+		applied += uint(len(hosts))
+	}
+	return applied, nil
+}
+
+type openframeDiskEncryptionHost struct {
+	ID     uint  `db:"id"`
+	TeamID *uint `db:"team_id"`
+}
+
+func (ds *Datastore) openframeRequireDiskEncryption(ctx context.Context, hosts []openframeDiskEncryptionHost) error {
+	args := make([]any, 0, len(hosts)*2)
+	for _, host := range hosts {
+		args = append(args, host.ID, host.TeamID)
+	}
+	values := strings.TrimSuffix(strings.Repeat(`(?, ?, 1),`, len(hosts)), ",")
+	_, err := ds.writer(ctx).ExecContext(ctx, `
+		INSERT INTO openframe_host_disk_encryption (host_id, team_id, required) VALUES `+values+`
+		ON DUPLICATE KEY UPDATE
+			client_error = IF(team_id <=> VALUES(team_id), client_error, ''),
+			key_stored_at = IF(team_id <=> VALUES(team_id), key_stored_at, NULL),
+			team_id = VALUES(team_id),
+			required = VALUES(required)`, args...)
+	return ctxerr.Wrap(ctx, err, "require the hosts to encrypt")
+}
+
+func (ds *Datastore) openframeLiftDiskEncryption(ctx context.Context, hosts []openframeDiskEncryptionHost) error {
+	ids := make([]uint, 0, len(hosts))
+	for _, host := range hosts {
+		ids = append(ids, host.ID)
+	}
+	stmt, args, err := sqlx.In(`UPDATE openframe_host_disk_encryption SET required = 0 WHERE host_id IN (?)`, ids)
+	if err != nil {
+		return ctxerr.Wrap(ctx, err, "build the lifted disk encryption requirement")
+	}
+	_, err = ds.writer(ctx).ExecContext(ctx, stmt, args...)
+	return ctxerr.Wrap(ctx, err, "lift the disk encryption requirement")
+}
+
+// OpenframeHostDiskEncryption returns what OpenFrame asked of the host in the tenant it is in now.
+func (ds *Datastore) OpenframeHostDiskEncryption(ctx context.Context, host *fleet.Host) (fleet.OpenframeDiskEncryption, error) {
+	var asked fleet.OpenframeDiskEncryption
+	err := sqlx.GetContext(ctx, ds.reader(ctx), &asked, `
+		SELECT required, TRUE AS ever_required
+		FROM openframe_host_disk_encryption
+		WHERE host_id = ? AND team_id <=> ?`, host.ID, host.TeamID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fleet.OpenframeDiskEncryption{}, ctxerr.Wrap(ctx, err, "read the host's disk encryption requirement")
+	}
+	return asked, nil
+}
+
+// OpenframeRecordDiskEncryptionResult records what fleetd reported for the host: its error, empty when there is none,
+// and that its key was stored. A repeated error changes nothing.
+func (ds *Datastore) OpenframeRecordDiskEncryptionResult(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error {
+	return ds.withRetryTxx(ctx, func(tx sqlx.ExtContext) error {
+		_, err := tx.ExecContext(ctx, `
+			UPDATE openframe_host_disk_encryption
+			SET client_error = ?, key_stored_at = IF(?, CURRENT_TIMESTAMP(6), key_stored_at)
+			WHERE host_id = ? AND team_id <=> ?`, clientError, keyStored, host.ID, host.TeamID)
+		return ctxerr.Wrap(ctx, err, "record the host's disk encryption result")
+	})
+}
+
+// openframeClearDiskEncryptionErrors follows upstream where it deletes the hosts' key rows, which hold the error, too.
+// The time the key was stored stays: the key can still be read from the archive.
+func openframeClearDiskEncryptionErrors(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint) error {
+	if !openframeWindowsDiskEncryptionEnabled(ctx) || len(hostIDs) == 0 {
+		return nil
+	}
+	stmt, args, err := sqlx.In(`UPDATE openframe_host_disk_encryption SET client_error = '' WHERE host_id IN (?)`, hostIDs)
+	if err != nil {
+		return ctxerr.Wrap(ctx, err, "build the cleared disk encryption errors")
+	}
+	_, err = tx.ExecContext(ctx, stmt, args...)
+	return ctxerr.Wrap(ctx, err, "clear the disk encryption errors")
+}
+
+// openframeDiskEncryptionConfig replaces the team's setting with the host's own requirement in OpenFrame mode. A
+// startup PIN is never required there.
+func (ds *Datastore) openframeDiskEncryptionConfig(ctx context.Context, host *fleet.Host) (fleet.DiskEncryptionConfig, error) {
+	if !openframeWindowsDiskEncryptionEnabled(ctx) {
+		return ds.GetConfigEnableDiskEncryption(ctx, host.TeamID)
+	}
+	asked, err := ds.OpenframeHostDiskEncryption(ctx, host)
+	if err != nil {
+		return fleet.DiskEncryptionConfig{}, err
+	}
+	return fleet.DiskEncryptionConfig{Enabled: asked.Required}, nil
+}
+
+// <<< OPENFRAME(windows-disk-encryption)

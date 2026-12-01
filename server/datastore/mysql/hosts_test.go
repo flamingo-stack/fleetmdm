@@ -9400,6 +9400,13 @@ func testHostsDeleteHosts(t *testing.T, ds *Datastore) {
 		Username:       "test-user",
 	}}, fleet.HostCertificateOriginOsquery))
 
+	// OPENFRAME(windows-disk-encryption)
+	_, err = ds.writer(context.Background()).Exec(`
+	INSERT INTO openframe_host_disk_encryption (host_id, team_id, required)
+	VALUES (?, ?, 1);
+	`, host.ID, team.ID)
+	require.NoError(t, err)
+
 	// create an android device from this host
 	deviceID := strings.ReplaceAll(uuid.NewString(), "-", "")
 	_, err = ds.writer(context.Background()).Exec(`

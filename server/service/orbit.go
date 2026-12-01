@@ -954,6 +954,12 @@ func (svc *Service) setDiskEncryptionNotifications(
 	isConnectedToFleetMDM bool,
 	mdmInfo *fleet.HostMDM,
 ) error {
+	// >>> OPENFRAME(windows-disk-encryption): in OpenFrame mode the host's own requirement, not its team's — openframe/docs/windows-disk-encryption.md
+	diskEncryptionConfigured, err := svc.openframeDiskEncryptionConfigured(ctx, host, diskEncryptionConfigured, isConnectedToFleetMDM)
+	if err != nil {
+		return err
+	}
+	// <<< OPENFRAME(windows-disk-encryption)
 	anyMDMConfigured := appConfig.MDM.EnabledAndConfigured || appConfig.MDM.WindowsEnabledAndConfigured
 	if !anyMDMConfigured ||
 		!isConnectedToFleetMDM ||
@@ -1372,7 +1378,13 @@ func (svc *Service) SetOrUpdateDiskEncryptionKey(ctx context.Context, encryption
 	}
 
 	// Only archive the key if disk encryption is enabled for this host (team/globally)
-	if !osquery_utils.IsDiskEncryptionEnabledForHost(ctx, svc.logger, svc.ds, host) {
+	// >>> OPENFRAME(windows-disk-encryption): in OpenFrame mode, if the host was ever required to encrypt — openframe/docs/windows-disk-encryption.md
+	accepts, err := svc.openframeAcceptsDiskEncryptionKey(ctx, host)
+	if err != nil {
+		return err
+	}
+	if !accepts {
+		// <<< OPENFRAME(windows-disk-encryption)
 		svc.logger.DebugContext(ctx,
 			"skipping key archival, disk encryption not enabled for host team/globally",
 			"host_id", host.ID,
@@ -1407,6 +1419,11 @@ func (svc *Service) SetOrUpdateDiskEncryptionKey(ctx context.Context, encryption
 	if err != nil {
 		return ctxerr.Wrap(ctx, err, "set or update disk encryption key")
 	}
+	// >>> OPENFRAME(windows-disk-encryption): the result without the key, for CDC — openframe/docs/windows-disk-encryption.md
+	if err := svc.openframeRecordDiskEncryptionResult(ctx, host, clientError, encryptedEncryptionKey != ""); err != nil {
+		return err
+	}
+	// <<< OPENFRAME(windows-disk-encryption)
 
 	// We only want to record the activity if the key was successfully archived.
 	if !keyArchived {
