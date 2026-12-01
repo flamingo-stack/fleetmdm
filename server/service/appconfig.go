@@ -777,11 +777,15 @@ func (svc *Service) ModifyAppConfig(ctx context.Context, p []byte, applyOpts fle
 
 	// required fields must be set, ensure they haven't been removed by applying
 	// the new config
-	if appConfig.OrgInfo.OrgName == "" {
+	// >>> OPENFRAME(windows-mdm-tenant): a tenant row is seeded without them — openframe/docs/mysql-multitenancy-feature.md
+	if appConfig.OrgInfo.OrgName == "" && !openframeTenantNeverHad(ctx, oldAppConfig.OrgInfo.OrgName) {
 		invalid.Append("org_name", "organization name must be present")
 	}
 	if appConfig.ServerSettings.ServerURL == "" {
-		invalid.Append("server_url", "Fleet server URL must be present")
+		if !openframeTenantNeverHad(ctx, oldAppConfig.ServerSettings.ServerURL) {
+			invalid.Append("server_url", "Fleet server URL must be present")
+		}
+		// <<< OPENFRAME(windows-mdm-tenant)
 	} else {
 		if err := ValidateServerURL(appConfig.ServerSettings.ServerURL); err != nil {
 			invalid.Append("server_url", "Couldn't update settings: "+err.Error())
@@ -841,6 +845,12 @@ func (svc *Service) ModifyAppConfig(ctx context.Context, p []byte, applyOpts fle
 		conditionalAccessNoTeamUpdated = oldConditionalAccessEnabled.Value != newAppConfig.Integrations.ConditionalAccessEnabled.Value
 		appConfig.Integrations.ConditionalAccessEnabled = newAppConfig.Integrations.ConditionalAccessEnabled
 	}
+
+	// >>> OPENFRAME(windows-mdm-tenant): the tenant's first Windows MDM address turns its Windows MDM on — openframe/docs/mysql-multitenancy-feature.md
+	if err := svc.openframeTurnOnWindowsMDMWithFirstAddress(ctx, p, &oldAppConfig.MDM, &appConfig.MDM); err != nil {
+		return nil, ctxerr.Wrap(ctx, err, "turning on the tenant's Windows MDM")
+	}
+	// <<< OPENFRAME(windows-mdm-tenant)
 
 	if err := svc.validateMDM(ctx, lic, &oldAppConfig.MDM, &appConfig.MDM, invalid, applyOpts.Overwrite); err != nil {
 		return nil, ctxerr.Wrap(ctx, err, "validating MDM config")
@@ -1878,7 +1888,7 @@ func (svc *Service) validateMDM(
 
 	// Windows validation
 	// >>> OPENFRAME(windows-mdm-tenant): in shared mode each tenant gets its own WSTEP pair when its first device enrolls, and needs its Windows MDM address
-	shared := fleet.IsOpenframeSharedMode()
+	shared := openframeSharedMode(ctx)
 	openframeValidateWindowsMDM(oldMdm, mdm, shared, invalid)
 	if !shared && !svc.config.MDM.IsMicrosoftWSTEPSet() {
 		// <<< OPENFRAME(windows-mdm-tenant)
