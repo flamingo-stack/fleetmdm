@@ -137,6 +137,33 @@ func openframeClearDiskEncryptionResults(ctx context.Context, tx sqlx.ExtContext
 	return ctxerr.Wrap(ctx, err, "clear the disk encryption results")
 }
 
+// openframeLiftDiskEncryptionOnTeamChange lifts the requirement of the tenant the hosts left, which keeps the row: its
+// consumers see the requirement end. The tenant the hosts join has asked nothing yet.
+func openframeLiftDiskEncryptionOnTeamChange(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint, teamID *uint) error {
+	if !openframeWindowsDiskEncryptionEnabled(ctx) || len(hostIDs) == 0 {
+		return nil
+	}
+	stmt, args, err := sqlx.In(`
+		UPDATE openframe_host_disk_encryption
+		SET required = 0, client_error = '', key_stored_at = NULL
+		WHERE host_id IN (?) AND NOT (team_id <=> ?)`, hostIDs, teamID)
+	if err != nil {
+		return ctxerr.Wrap(ctx, err, "build the requirement lifted on team change")
+	}
+	_, err = tx.ExecContext(ctx, stmt, args...)
+	return ctxerr.Wrap(ctx, err, "lift the requirement on team change")
+}
+
+// openframeArchivedKeyBySerial says whether upstream may look an archived key up by serial: not in OpenFrame mode and
+// not for a request pinned to a tenant, where the serial can be another tenant's machine.
+func openframeArchivedKeyBySerial(ctx context.Context) bool {
+	if openframeWindowsDiskEncryptionEnabled(ctx) {
+		return false
+	}
+	_, pinned := fleet.OpenframeTeamID(ctx)
+	return !pinned
+}
+
 // openframeDiskEncryptionConfig replaces the team's setting with the host's own requirement in OpenFrame mode. A
 // startup PIN is never required there.
 func (ds *Datastore) openframeDiskEncryptionConfig(ctx context.Context, host *fleet.Host) (fleet.DiskEncryptionConfig, error) {

@@ -132,6 +132,40 @@ func TestOpenframeDiskEncryptionFollowsNoHostToAnotherTenant(t *testing.T) {
 	f.requireAsked(t, h, true, true)
 }
 
+func TestOpenframeDiskEncryptionLiftedOnTeamChange(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	moved, stays := f.host(t, "de-a", "uuid-de-a", f.teamA.ID), f.host(t, "de-b", "uuid-de-b", f.teamA.ID)
+	ctxA := openframeDiskEncryptionCtx(t.Context(), f.teamA.ID)
+	_, err := f.ds.OpenframeSetHostsDiskEncryption(ctxA, []uint{moved.ID, stays.ID}, true)
+	require.NoError(t, err)
+	for _, h := range []*fleet.Host{moved, stays} {
+		require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctxA, h, "", true))
+		require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctxA, h, "no TPM found", false))
+	}
+	failed := f.diskEncryptionRow(t, moved)
+	moveTo := func(ctx context.Context, teamID uint, h *fleet.Host) {
+		require.NoError(t, f.ds.AddHostsToTeam(ctx, fleet.NewAddHostsToTeamParams(&teamID, []uint{h.ID})))
+	}
+
+	moveTo(t.Context(), f.teamB.ID, moved)
+	moveTo(t.Context(), f.teamA.ID, moved)
+	require.Equal(t, failed, f.diskEncryptionRow(t, moved), "upstream outside OpenFrame mode")
+
+	ctx := fleet.NewOpenframeModeContext(t.Context())
+	moveTo(ctx, f.teamA.ID, stays)
+	f.requireAsked(t, stays, true, true)
+
+	moveTo(ctx, f.teamB.ID, moved)
+	row := f.diskEncryptionRow(t, moved)
+	require.Equal(t, &f.teamA.ID, row.TeamID, "the row stays the old tenant's")
+	require.False(t, row.Required)
+	require.Empty(t, row.ClientError)
+	require.Nil(t, row.KeyStoredAt)
+	moved.TeamID = &f.teamB.ID
+	f.requireAsked(t, moved, false, false)
+	f.requireAsked(t, stays, true, true)
+}
+
 func TestOpenframeDiskEncryptionDeletedWithHost(t *testing.T) {
 	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
 	h := f.host(t, "de-a", "uuid-de-a", f.teamA.ID)
@@ -210,12 +244,17 @@ func TestOpenframeDiskEncryptionArchivedKeyNotBySerial(t *testing.T) {
 	_, err = f.ds.GetHostArchivedDiskEncryptionKey(ctxB, b)
 	require.True(t, fleet.IsNotFound(err))
 
+	_, err = f.ds.GetHostArchivedDiskEncryptionKey(fleet.NewOpenframeTeamContext(t.Context(), f.teamB.ID), b)
+	require.True(t, fleet.IsNotFound(err), "pinned to a tenant outside OpenFrame mode")
+
 	key, err = f.ds.GetHostArchivedDiskEncryptionKey(t.Context(), b)
 	require.NoError(t, err)
 	require.Equal(t, "key-a", key.Base64Encrypted, "upstream outside OpenFrame mode")
 }
 
 type openframeDiskEncryptionRow struct {
+	TeamID      *uint      `db:"team_id"`
+	Required    bool       `db:"required"`
 	ClientError string     `db:"client_error"`
 	KeyStoredAt *time.Time `db:"key_stored_at"`
 	UpdatedAt   time.Time  `db:"updated_at"`
@@ -224,7 +263,7 @@ type openframeDiskEncryptionRow struct {
 func (f *openframeWindowsMDMFixture) diskEncryptionRow(t *testing.T, h *fleet.Host) openframeDiskEncryptionRow {
 	var row openframeDiskEncryptionRow
 	require.NoError(t, sqlx.GetContext(t.Context(), f.ds.reader(t.Context()), &row,
-		`SELECT client_error, key_stored_at, updated_at FROM openframe_host_disk_encryption WHERE host_id = ?`, h.ID))
+		`SELECT team_id, required, client_error, key_stored_at, updated_at FROM openframe_host_disk_encryption WHERE host_id = ?`, h.ID))
 	return row
 }
 

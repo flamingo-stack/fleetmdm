@@ -3736,6 +3736,11 @@ func (ds *Datastore) AddHostsToTeam(ctx context.Context, params *fleet.AddHostsT
 				if err := cleanupDiskEncryptionKeysOnTeamChangeDB(ctx, tx, hostIDsBatch, teamID); err != nil {
 					return ctxerr.Wrap(ctx, err, "AddHostsToTeam cleanup disk encryption keys")
 				}
+				// >>> OPENFRAME(windows-disk-encryption): the tenant a host left no longer requires it — openframe/docs/windows-disk-encryption.md
+				if err := openframeLiftDiskEncryptionOnTeamChange(ctx, tx, hostIDsBatch, teamID); err != nil {
+					return ctxerr.Wrap(ctx, err, "AddHostsToTeam lift disk encryption requirement")
+				}
+				// <<< OPENFRAME(windows-disk-encryption)
 
 				return nil
 			},

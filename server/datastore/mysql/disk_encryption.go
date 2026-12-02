@@ -317,8 +317,8 @@ LIMIT 1`
 
 	var key fleet.HostArchivedDiskEncryptionKey
 	err := sqlx.GetContext(ctx, ds.reader(ctx), &key, fmt.Sprintf(sqlFmt, `WHERE host_id = ?`), host.ID)
-	// >>> OPENFRAME(windows-disk-encryption): in OpenFrame mode a key is never looked up by serial: it can be another machine's, of any tenant — openframe/docs/windows-disk-encryption.md
-	if err == sql.ErrNoRows && host.HardwareSerial != "" && !openframeWindowsDiskEncryptionEnabled(ctx) {
+	// >>> OPENFRAME(windows-disk-encryption): in OpenFrame mode or pinned to a tenant a key is never looked up by serial: it can be another machine's, of any tenant — openframe/docs/windows-disk-encryption.md
+	if err == sql.ErrNoRows && host.HardwareSerial != "" && openframeArchivedKeyBySerial(ctx) {
 		// <<< OPENFRAME(windows-disk-encryption)
 		// If we didn't find a key by host ID, try to find it by hardware serial.
 		ds.logger.DebugContext(ctx, "get archived disk encryption key by host serial", "serial", host.HardwareSerial, "host_id", host.ID)

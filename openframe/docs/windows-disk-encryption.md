@@ -16,7 +16,8 @@ and Linux keep the team's setting, except the archived keys (below).
 - `openframe_host_disk_encryption` (`migrations/openframe/20261201000001_AddHostDiskEncryptionTable.go`) keeps a row
   per host that was ever required, with the tenant it was required in. Lifting keeps the row with `required = 0`.
   A host moved to another tenant is not required there, and starts there without the old tenant's error and key
-  time; deleting the host deletes the row.
+  time. The move lifts the old tenant's requirement in the same row, which keeps the old tenant: a consumer of the
+  row sees the requirement end. Deleting the host deletes the row.
 
 ## Result
 
@@ -48,8 +49,9 @@ decrypted with the pair of the host's tenant.
 
 ## Archived keys
 
-Without an archived key of the host itself, upstream returns one by hardware serial. In OpenFrame mode it does not,
-on any platform: the serial can be another machine's, of the tenant or of another one.
+Without an archived key of the host itself, upstream returns one by hardware serial. In OpenFrame mode, and for a
+request pinned to a tenant, it does not, on any platform: the serial can be another machine's, of the tenant or of
+another one.
 
 ## Known limits
 
