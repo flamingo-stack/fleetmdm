@@ -74,6 +74,8 @@ top. Fork edits inside shared files are wrapped in `// OPENFRAME(<slug>)` marker
 | `server/service/orbit_client.go` | `openFrameMode`/`authManager` fields, bearer-header block, `/tools/agent/fleetmdm-server` url prefix, `NewOrbitClient` signature | Keep the two trailing constructor params and the header/prefix logic |
 | `charts/fleet/*` | externalized config, `FLEET_OPENFRAME_MODE`, `FLEET_REDIS_KEY_PREFIX`, migration job, waitForMysql, probe split, additionalCAs | The chart is fork-owned — prefer ours, cherry-pick upstream chart improvements deliberately |
 | `go.mod` / `go.sum` | fork adds `github.com/robfig/cron/v3` (token refresher) | Keep the require line on conflict; run `go mod tidy` after |
+| `server/service/middleware/otel/otel.go` (+ `otel_test.go`, verbatim upstream), `ee/server/scim/scim.go` | `OPENFRAME(otel-withroutetag-backport)`: upstream's `WithRouteTag` copied ahead of a sync (otelhttp 0.70 dropped it) | Take upstream's version and delete the sentinel block; upstream also drops the tag in `WrapHandler` |
+| `pkg/file/deb.go` (+ `deb_openframe_test.go`) | `OPENFRAME(deb-ar-panic-guard)`: named returns + `recover()` so a .deb with a negative ar member size returns an error instead of panicking (GHSA-8r27-mm5g-38ww, `blakesmith/ar` has no fix) | Keep the block until upstream replaces or patches `blakesmith/ar` |
 
 ## Semantic-conflict watchlist (no git conflict — the dangerous ones)
 
