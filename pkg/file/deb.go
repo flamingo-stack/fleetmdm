@@ -21,7 +21,14 @@ import (
 
 // ExtractDebMetadata extracts the name and version metadata from a .deb file ,
 // a debian installer package which is in archive format.
-func ExtractDebMetadata(r io.Reader) (*InstallerMetadata, error) {
+// >>> OPENFRAME(deb-ar-panic-guard): blakesmith/ar panics on a negative member size (GHSA-8r27-mm5g-38ww, no fixed release) — openframe/docs/upstream-sync-conflict-resolution.md
+func ExtractDebMetadata(r io.Reader) (meta *InstallerMetadata, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			meta, err = nil, fmt.Errorf("malformed deb archive: %v", p)
+		}
+	}()
+	// <<< OPENFRAME(deb-ar-panic-guard)
 	h := sha256.New()
 	r = io.TeeReader(r, h)
 	rr := ar.NewReader(r)
