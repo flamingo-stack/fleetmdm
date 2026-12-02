@@ -76,6 +76,7 @@ top. Fork edits inside shared files are wrapped in `// OPENFRAME(<slug>)` marker
 | `go.mod` / `go.sum` | fork adds `github.com/robfig/cron/v3` (token refresher) | Keep the require line on conflict; run `go mod tidy` after |
 | `server/service/middleware/otel/otel.go` (+ `otel_test.go`, verbatim upstream), `ee/server/scim/scim.go` | `OPENFRAME(otel-withroutetag-backport)`: upstream's `WithRouteTag` copied ahead of a sync (otelhttp 0.70 dropped it) | Take upstream's version and delete the sentinel block; upstream also drops the tag in `WrapHandler` |
 | `pkg/file/deb.go` (+ `deb_openframe_test.go`) | `OPENFRAME(deb-ar-panic-guard)`: named returns + `recover()` so a .deb with a negative ar member size returns an error instead of panicking (GHSA-8r27-mm5g-38ww, `blakesmith/ar` has no fix) | Keep the block until upstream replaces or patches `blakesmith/ar` |
+| `tools/fleetctl-npm/run.js` (+ `package.json`, `yarn.lock`) | `OPENFRAME(fleetctl-npm-tar8)`: tar 8.0.5 (14 Dependabot alerts in tar 7); tar 8 `extract()` takes `input` and returns a promise instead of a writable stream | Keep tar ≥ 8.0.5 and the `extract({ input })` call; drop the block once upstream moves to tar 8 |
 
 ## Semantic-conflict watchlist (no git conflict — the dangerous ones)
 
