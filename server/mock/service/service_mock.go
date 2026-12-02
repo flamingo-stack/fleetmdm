@@ -766,6 +766,8 @@ type GetMDMWindowsProfilesSummaryFunc func(ctx context.Context, teamID *uint) (*
 
 type NewMDMWindowsConfigProfileFunc func(ctx context.Context, teamID uint, profileName string, data []byte, labelsInclude []string, labelsMembershipMode fleet.MDMLabelsMode, labelsExcludeAny []string) (*fleet.MDMWindowsConfigProfile, error)
 
+type OpenframeSetHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uint, required bool) (uint, error)
+
 type NewMDMUnsupportedConfigProfileFunc func(ctx context.Context, teamID uint, filename string) error
 
 type NewMDMInvalidJSONConfigProfileFunc func(ctx context.Context, teamID uint, err error) error
@@ -2077,6 +2079,9 @@ type Service struct {
 
 	NewMDMWindowsConfigProfileFunc        NewMDMWindowsConfigProfileFunc
 	NewMDMWindowsConfigProfileFuncInvoked bool
+
+	OpenframeSetHostsDiskEncryptionFunc        OpenframeSetHostsDiskEncryptionFunc
+	OpenframeSetHostsDiskEncryptionFuncInvoked bool
 
 	NewMDMUnsupportedConfigProfileFunc        NewMDMUnsupportedConfigProfileFunc
 	NewMDMUnsupportedConfigProfileFuncInvoked bool
@@ -4978,6 +4983,13 @@ func (s *Service) NewMDMWindowsConfigProfile(ctx context.Context, teamID uint, p
 	s.NewMDMWindowsConfigProfileFuncInvoked = true
 	s.mu.Unlock()
 	return s.NewMDMWindowsConfigProfileFunc(ctx, teamID, profileName, data, labelsInclude, labelsMembershipMode, labelsExcludeAny)
+}
+
+func (s *Service) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error) {
+	s.mu.Lock()
+	s.OpenframeSetHostsDiskEncryptionFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeSetHostsDiskEncryptionFunc(ctx, hostIDs, required)
 }
 
 func (s *Service) NewMDMUnsupportedConfigProfile(ctx context.Context, teamID uint, filename string) error {

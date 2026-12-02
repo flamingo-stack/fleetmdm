@@ -267,12 +267,13 @@ func openframeValidateWindowsMDM(oldMdm, mdm *fleet.MDM, shared bool, invalid *f
 	}
 }
 
-// openframeTenantNeverHad is true when the pinned tenant's stored config has no value for a field upstream
-// requires on every config update. EnsureOpenframeTeamID seeds a tenant row without an org name and a
-// server URL, and nothing sets them later.
+// openframeTenantNeverHad is true in shared mode when the pinned tenant's stored config has no value for a
+// field upstream requires on every config update. EnsureOpenframeTeamID seeds a tenant row without an org
+// name and a server URL, and nothing sets them later. Outside shared mode the Windows MDM URLs are built
+// from the server URL, so it stays required.
 func openframeTenantNeverHad(ctx context.Context, stored string) bool {
 	_, pinned := fleet.OpenframeTeamID(ctx)
-	return pinned && stored == ""
+	return pinned && openframeSharedMode(ctx) && stored == ""
 }
 
 type openframeSharedModeCtxKey struct{}

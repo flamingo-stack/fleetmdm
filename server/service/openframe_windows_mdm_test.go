@@ -365,16 +365,18 @@ func TestOpenframeModifyAppConfigOfSeededTenant(t *testing.T) {
 	cases := []struct {
 		name    string
 		stored  *fleet.AppConfig
+		shared  bool
 		pinned  bool
 		patch   string
 		invalid []string
 	}{
-		{"seeded tenant takes the address", seeded(), true, address, nil},
-		{"seeded tenant turns Windows MDM on", seeded(), true, `{"mdm":{"windows_enabled_and_configured":true}}`, nil},
-		{"unpinned row without them is refused", seeded(), false, address, []string{"org_name", "server_url"}},
-		{"tenant can't clear its org name", configured(), true, `{"org_info":{"org_name":""}}`, []string{"org_name"}},
-		{"tenant can't clear its server URL", configured(), true, `{"server_settings":{"server_url":""}}`, []string{"server_url"}},
-		{"seeded tenant can't set a bad server URL", seeded(), true, `{"server_settings":{"server_url":"nope"}}`, []string{"server_url"}},
+		{"seeded tenant takes the address", seeded(), true, true, address, nil},
+		{"seeded tenant turns Windows MDM on with the address", seeded(), true, true, `{"mdm":{"windows_enabled_and_configured":true,"windows_server_url":"https://acme.example.com/mdm"}}`, nil},
+		{"seeded tenant outside shared mode can't turn Windows MDM on", seeded(), false, true, `{"mdm":{"windows_enabled_and_configured":true}}`, []string{"org_name", "server_url"}},
+		{"unpinned row without them is refused", seeded(), true, false, address, []string{"org_name", "server_url"}},
+		{"tenant can't clear its org name", configured(), true, true, `{"org_info":{"org_name":""}}`, []string{"org_name"}},
+		{"tenant can't clear its server URL", configured(), true, true, `{"server_settings":{"server_url":""}}`, []string{"server_url"}},
+		{"seeded tenant can't set a bad server URL", seeded(), true, true, `{"server_settings":{"server_url":"nope"}}`, []string{"server_url"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -384,6 +386,7 @@ func TestOpenframeModifyAppConfigOfSeededTenant(t *testing.T) {
 			cfg.MDM.WindowsWSTEPIdentityKey = "testdata/server.key"
 			svc, ctx := newTestServiceWithConfig(t, ds, cfg, nil, nil)
 			ctx = viewer.NewContext(ctx, viewer.Viewer{User: &fleet.User{GlobalRole: new(fleet.RoleAdmin)}})
+			ctx = context.WithValue(ctx, openframeSharedModeCtxKey{}, c.shared)
 			if c.pinned {
 				ctx = fleet.NewOpenframeTeamContext(ctx, openframeTestTeamA)
 			}

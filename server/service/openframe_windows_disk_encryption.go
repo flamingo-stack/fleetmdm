@@ -1,0 +1,103 @@
+// >>> OPENFRAME(windows-disk-encryption): BitLocker required per host on Fleet Free — openframe/docs/windows-disk-encryption.md
+
+package service
+
+import (
+	"context"
+
+	"github.com/fleetdm/fleet/v4/server/contexts/ctxerr"
+	"github.com/fleetdm/fleet/v4/server/contexts/license"
+	"github.com/fleetdm/fleet/v4/server/fleet"
+	"github.com/fleetdm/fleet/v4/server/service/osquery_utils"
+)
+
+type openframeHostsDiskEncryptionRequest struct {
+	HostIDs []uint `json:"host_ids"`
+}
+
+type openframeHostsDiskEncryptionResponse struct {
+	Hosts uint  `json:"hosts"`
+	Err   error `json:"error,omitempty"`
+}
+
+func (r openframeHostsDiskEncryptionResponse) Error() error { return r.Err }
+
+func openframeRequireHostsDiskEncryptionEndpoint(ctx context.Context, request any, svc fleet.Service) (fleet.Errorer, error) {
+	return openframeSetHostsDiskEncryption(ctx, request, svc, true), nil
+}
+
+func openframeLiftHostsDiskEncryptionEndpoint(ctx context.Context, request any, svc fleet.Service) (fleet.Errorer, error) {
+	return openframeSetHostsDiskEncryption(ctx, request, svc, false), nil
+}
+
+func openframeSetHostsDiskEncryption(ctx context.Context, request any, svc fleet.Service, required bool) fleet.Errorer {
+	req := request.(*openframeHostsDiskEncryptionRequest)
+	hosts, err := svc.OpenframeSetHostsDiskEncryption(ctx, req.HostIDs, required)
+	return openframeHostsDiskEncryptionResponse{Hosts: hosts, Err: err}
+}
+
+func (svc *Service) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error) {
+	payload := fleet.MDMAppleSettingsPayload{}
+	if teamID, ok := fleet.OpenframeTeamID(ctx); ok {
+		payload.TeamID = &teamID
+	}
+	if err := svc.authz.Authorize(ctx, payload, fleet.ActionWrite); err != nil {
+		return 0, ctxerr.Wrap(ctx, err)
+	}
+	if !fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) {
+		return 0, &fleet.BadRequestError{Message: "openframe mode is not enabled"}
+	}
+	return svc.ds.OpenframeSetHostsDiskEncryption(ctx, hostIDs, required)
+}
+
+// openframeDiskEncryptionConfigured replaces the team's setting with the host's own requirement for a Windows host in
+// OpenFrame mode. Read only for a host that could be told to encrypt.
+func (svc *Service) openframeDiskEncryptionConfigured(ctx context.Context, host *fleet.Host, teamConfigured, connected bool) (bool, error) {
+	if !fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || host.FleetPlatform() != "windows" {
+		return teamConfigured, nil
+	}
+	if !connected {
+		return false, nil
+	}
+	asked, err := svc.ds.OpenframeHostDiskEncryption(ctx, host)
+	if err != nil {
+		return false, ctxerr.Wrap(ctx, err, "read the host's disk encryption requirement")
+	}
+	return asked.Required, nil
+}
+
+// openframeAcceptsDiskEncryptionKey reports whether the host's key is stored. In OpenFrame mode the key of a Windows
+// host that was ever required to encrypt is: fleetd may have removed the host's other recovery keys before sending it.
+func (svc *Service) openframeAcceptsDiskEncryptionKey(ctx context.Context, host *fleet.Host) (bool, error) {
+	if !fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || host.FleetPlatform() != "windows" {
+		return osquery_utils.IsDiskEncryptionEnabledForHost(ctx, svc.logger, svc.ds, host), nil
+	}
+	asked, err := svc.ds.OpenframeHostDiskEncryption(ctx, host)
+	if err != nil {
+		return false, ctxerr.Wrap(ctx, err, "read the host's disk encryption requirement")
+	}
+	return asked.EverRequired, nil
+}
+
+// openframeAcceptsKeyOutsideMDM reports whether a key is stored for a host that is not in MDM: it may have left MDM while
+// fleetd was sending the key, and fleetd sends it again only while it is told to encrypt. Errors are not taken.
+func (svc *Service) openframeAcceptsKeyOutsideMDM(ctx context.Context, host *fleet.Host, encryptionKey, clientError string) (bool, error) {
+	if encryptionKey == "" || clientError != "" ||
+		!fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || host.FleetPlatform() != "windows" {
+		return false, nil
+	}
+	return svc.openframeAcceptsDiskEncryptionKey(ctx, host)
+}
+
+func (svc *Service) openframeRecordDiskEncryptionResult(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error {
+	if !fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || host.FleetPlatform() != "windows" {
+		return nil
+	}
+	return svc.ds.OpenframeRecordDiskEncryptionResult(ctx, host, clientError, keyStored)
+}
+
+func openframeShowsBitLockerStatus(ctx context.Context) bool {
+	return license.IsPremium(ctx) || fleet.OpenframeWindowsDiskEncryptionEnabled(ctx)
+}
+
+// <<< OPENFRAME(windows-disk-encryption)

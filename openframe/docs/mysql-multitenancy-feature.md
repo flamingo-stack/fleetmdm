@@ -81,6 +81,10 @@ role-authz grouping upstream; here it is a hard boundary regardless of token rol
   Fleet where every tenant operates as the same Admin user.
 - **host-assignments** (`policy_hosts`/`query_hosts`) — parent verified in team + foreign host ids
   dropped (pre-existing `OPENFRAME(host-assignments)` feature, extended here).
+- **disk encryption** (`openframe_host_disk_encryption`): only the pinned team's Windows hosts can be required or
+  released, a call without a tenant is refused in shared mode, and the requirement counts only in the tenant it was set
+  in (`OpenframeSetHostsDiskEncryption`, `OpenframeHostDiskEncryption`). `GetHostArchivedDiskEncryptionKey` does not
+  fall back to the hardware serial in OpenFrame mode or for a pinned request ([windows-disk-encryption.md](windows-disk-encryption.md)).
 - **teams** — `TeamLite`/`ListTeams` read fence.
 - **app_config** cache (`cached_mysql.go`) — cache key includes the pinned team so one tenant's
   config is never served to another; unpinned keeps the constant key.
@@ -233,8 +237,8 @@ and a malformed URL or flag stops the boot.
 Windows MDM runs per tenant. Each tenant has its own public Windows MDM address,
 `mdm.windows_server_url` on its tenant row (`https://<tenant domain>/mdm`, an https URL with a valid
 host and no query, fragment, credentials or whitespace; `server/fleet/openframe_windows_mdm.go`),
-written by OpenFrame. A tenant row is seeded without an org name and a server URL, so a pinned config
-update accepts them empty as long as the row never had them (`openframeTenantNeverHad`); a tenant that
+written by OpenFrame. A tenant row is seeded without an org name and a server URL, so in shared mode
+a pinned config update accepts them empty as long as the row never had them (`openframeTenantNeverHad`); a tenant that
 has them still can't clear them. Every Windows MDM URL is built from it
 (`server/service/openframe_windows_mdm.go`): the discovery URL in the pinned orbit config; the policy
 and enroll URLs of discovery, which the middleware pins by the gateway's `X-Tenant-Id` (the only

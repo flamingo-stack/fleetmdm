@@ -35,6 +35,7 @@ func TestAllOpenframeMigrationsRegistered(t *testing.T) {
 		20261123000001, // WidenSoftwareCveId
 		20261123000002, // AddHostEnrollOwnersTable
 		20261127000001, // AddTeamIdToMdmWindowsEnrollments
+		20261201000001, // AddHostDiskEncryptionTable
 	}
 
 	var got []int64

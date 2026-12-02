@@ -1251,6 +1251,16 @@ type Datastore interface {
 	OpenframeCancelWindowsWipe(ctx context.Context, wipe OpenframeWindowsWipe) (bool, error)
 	// <<< OPENFRAME(windows-wipe)
 
+	// >>> OPENFRAME(windows-disk-encryption): BitLocker required per host — openframe/docs/windows-disk-encryption.md
+	// OpenframeSetHostsDiskEncryption requires the Windows hosts to encrypt, or lifts that, and returns how many hosts it
+	// applied to.
+	OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error)
+	// OpenframeHostDiskEncryption returns what OpenFrame asked of the host in its tenant.
+	OpenframeHostDiskEncryption(ctx context.Context, host *Host) (OpenframeDiskEncryption, error)
+	// OpenframeRecordDiskEncryptionResult records what fleetd reported for the host, without the key.
+	OpenframeRecordDiskEncryptionResult(ctx context.Context, host *Host, clientError string, keyStored bool) error
+	// <<< OPENFRAME(windows-disk-encryption)
+
 	// >>> OPENFRAME(enroll-machine-identity)
 	// OpenframeRefuseSharedHardwareUUID refuses the MDM enrollment of a host whose hardware UUID another host of its team
 	// shares.

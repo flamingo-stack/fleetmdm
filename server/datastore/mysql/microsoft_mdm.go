@@ -1519,7 +1519,9 @@ func (ds *Datastore) GetMDMWindowsBitLockerStatus(ctx context.Context, host *fle
 		return nil, nil
 	}
 
-	diskEncryptionConfig, err := ds.GetConfigEnableDiskEncryption(ctx, host.TeamID)
+	// >>> OPENFRAME(windows-disk-encryption): in OpenFrame mode the host's own requirement, not its team's — openframe/docs/windows-disk-encryption.md
+	diskEncryptionConfig, err := ds.openframeDiskEncryptionConfig(ctx, host)
+	// <<< OPENFRAME(windows-disk-encryption)
 	if err != nil {
 		return nil, err
 	}
