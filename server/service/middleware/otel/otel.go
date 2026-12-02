@@ -9,6 +9,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// >>> OPENFRAME(otel-withroutetag-backport): upstream's helper, needed since otelhttp 0.70 dropped WithRouteTag — openframe/docs/upstream-sync-conflict-resolution.md
 // WithRouteTag overrides the http.route attribute otelhttp derives from r.Pattern on the request's span. It is only for the
 // callers whose route is not the stdlib pattern they are registered under.
 func WithRouteTag(route string, h http.Handler) http.Handler {
@@ -22,6 +23,8 @@ func WithRouteTag(route string, h http.Handler) http.Handler {
 		h.ServeHTTP(w, r)
 	})
 }
+
+// <<< OPENFRAME(otel-withroutetag-backport)
 
 // WrapHandler wraps an HTTP handler with OpenTelemetry instrumentation for a fixed route.
 // It creates spans named as "{method} {route}" (e.g., "GET /healthz").
