@@ -17,7 +17,7 @@
   "homepage": "https://fleetdm.com",
   "dependencies": {
     "axios": "1.16.1",
-    "tar": "7.5.11"
+    "tar": "8.0.5"
   },
   "keywords": [
     "osquery",
