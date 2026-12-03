@@ -1261,6 +1261,17 @@ type Datastore interface {
 	OpenframeRecordDiskEncryptionResult(ctx context.Context, host *Host, clientError string, keyStored bool) error
 	// <<< OPENFRAME(windows-disk-encryption)
 
+	// >>> OPENFRAME(windows-lock): BitLocker hard lock of Windows hosts — openframe/docs/windows-lock.md
+	// OpenframeQueueWindowsUnlock queues the unlock script of a locked Windows host when OpenframeWindowsUnlockDue says
+	// it is due, unless an unlock or a wipe is pending, and reports whether it did.
+	OpenframeQueueWindowsUnlock(ctx context.Context, hostID uint, script string) (bool, error)
+	// OpenframeHostMDMActionRefs returns the host's lock, unlock and wipe references as stored, read on the primary.
+	OpenframeHostMDMActionRefs(ctx context.Context, hostID uint) (OpenframeHostMDMActionRefs, error)
+	// OpenframeLockWindowsHostViaScript queues the lock script of a Windows host as LockHostViaScript does, if the host's
+	// references are still the expected ones, and refuses it otherwise.
+	OpenframeLockWindowsHostViaScript(ctx context.Context, request *HostScriptRequestPayload, expected OpenframeHostMDMActionRefs) error
+	// <<< OPENFRAME(windows-lock)
+
 	// >>> OPENFRAME(enroll-machine-identity)
 	// OpenframeRefuseSharedHardwareUUID refuses the MDM enrollment of a host whose hardware UUID another host of its team
 	// shares.

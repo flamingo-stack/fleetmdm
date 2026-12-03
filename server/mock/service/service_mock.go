@@ -784,6 +784,8 @@ type OpenframeResendWindowsProfileFunc func(ctx context.Context, profileUUID str
 
 type OpenframeSetHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uint, required bool) (uint, error)
 
+type OpenframeLockWindowsHostFunc func(ctx context.Context, hostID uint, message string) (bool, error)
+
 type NewMDMUnsupportedConfigProfileFunc func(ctx context.Context, teamID uint, filename string) error
 
 type NewMDMInvalidJSONConfigProfileFunc func(ctx context.Context, teamID uint, err error) error
@@ -2122,6 +2124,9 @@ type Service struct {
 
 	OpenframeSetHostsDiskEncryptionFunc        OpenframeSetHostsDiskEncryptionFunc
 	OpenframeSetHostsDiskEncryptionFuncInvoked bool
+
+	OpenframeLockWindowsHostFunc        OpenframeLockWindowsHostFunc
+	OpenframeLockWindowsHostFuncInvoked bool
 
 	NewMDMUnsupportedConfigProfileFunc        NewMDMUnsupportedConfigProfileFunc
 	NewMDMUnsupportedConfigProfileFuncInvoked bool
@@ -5086,6 +5091,13 @@ func (s *Service) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs [
 	s.OpenframeSetHostsDiskEncryptionFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeSetHostsDiskEncryptionFunc(ctx, hostIDs, required)
+}
+
+func (s *Service) OpenframeLockWindowsHost(ctx context.Context, hostID uint, message string) (bool, error) {
+	s.mu.Lock()
+	s.OpenframeLockWindowsHostFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeLockWindowsHostFunc(ctx, hostID, message)
 }
 
 func (s *Service) NewMDMUnsupportedConfigProfile(ctx context.Context, teamID uint, filename string) error {

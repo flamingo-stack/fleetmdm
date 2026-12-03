@@ -874,6 +874,12 @@ type OpenframeHostDiskEncryptionFunc func(ctx context.Context, host *fleet.Host)
 
 type OpenframeRecordDiskEncryptionResultFunc func(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error
 
+type OpenframeQueueWindowsUnlockFunc func(ctx context.Context, hostID uint, script string) (bool, error)
+
+type OpenframeHostMDMActionRefsFunc func(ctx context.Context, hostID uint) (fleet.OpenframeHostMDMActionRefs, error)
+
+type OpenframeLockWindowsHostViaScriptFunc func(ctx context.Context, request *fleet.HostScriptRequestPayload, expected fleet.OpenframeHostMDMActionRefs) error
+
 type OpenframeRefuseSharedHardwareUUIDFunc func(ctx context.Context, hostID uint, hardwareUUID string) error
 
 type UpdateHostFunc func(ctx context.Context, host *fleet.Host) error
@@ -3443,6 +3449,15 @@ type DataStore struct {
 
 	OpenframeRecordDiskEncryptionResultFunc        OpenframeRecordDiskEncryptionResultFunc
 	OpenframeRecordDiskEncryptionResultFuncInvoked bool
+
+	OpenframeQueueWindowsUnlockFunc        OpenframeQueueWindowsUnlockFunc
+	OpenframeQueueWindowsUnlockFuncInvoked bool
+
+	OpenframeHostMDMActionRefsFunc        OpenframeHostMDMActionRefsFunc
+	OpenframeHostMDMActionRefsFuncInvoked bool
+
+	OpenframeLockWindowsHostViaScriptFunc        OpenframeLockWindowsHostViaScriptFunc
+	OpenframeLockWindowsHostViaScriptFuncInvoked bool
 
 	OpenframeRefuseSharedHardwareUUIDFunc        OpenframeRefuseSharedHardwareUUIDFunc
 	OpenframeRefuseSharedHardwareUUIDFuncInvoked bool
@@ -8361,6 +8376,27 @@ func (s *DataStore) OpenframeRecordDiskEncryptionResult(ctx context.Context, hos
 	s.OpenframeRecordDiskEncryptionResultFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeRecordDiskEncryptionResultFunc(ctx, host, clientError, keyStored)
+}
+
+func (s *DataStore) OpenframeQueueWindowsUnlock(ctx context.Context, hostID uint, script string) (bool, error) {
+	s.mu.Lock()
+	s.OpenframeQueueWindowsUnlockFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeQueueWindowsUnlockFunc(ctx, hostID, script)
+}
+
+func (s *DataStore) OpenframeHostMDMActionRefs(ctx context.Context, hostID uint) (fleet.OpenframeHostMDMActionRefs, error) {
+	s.mu.Lock()
+	s.OpenframeHostMDMActionRefsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeHostMDMActionRefsFunc(ctx, hostID)
+}
+
+func (s *DataStore) OpenframeLockWindowsHostViaScript(ctx context.Context, request *fleet.HostScriptRequestPayload, expected fleet.OpenframeHostMDMActionRefs) error {
+	s.mu.Lock()
+	s.OpenframeLockWindowsHostViaScriptFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeLockWindowsHostViaScriptFunc(ctx, request, expected)
 }
 
 func (s *DataStore) OpenframeRefuseSharedHardwareUUID(ctx context.Context, hostID uint, hardwareUUID string) error {

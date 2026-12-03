@@ -1213,6 +1213,17 @@ func (svc *Service) BatchScriptExecute(ctx context.Context, scriptID uint, hostI
 
 func lockHostEndpoint(ctx context.Context, request interface{}, svc fleet.Service) (fleet.Errorer, error) {
 	req := request.(*fleet.LockHostRequest)
+	// >>> OPENFRAME(windows-lock): Fleet Free locks a Windows host with BitLocker — openframe/docs/windows-lock.md
+	if fleet.OpenframeWindowsLockEnabled(ctx) {
+		locked, err := svc.OpenframeLockWindowsHost(ctx, req.HostID, req.OpenframeMessage)
+		if err != nil {
+			return fleet.LockHostResponse{Err: err}, nil
+		}
+		if locked {
+			return &fleet.LockHostResponse{DeviceStatus: fleet.DeviceStatusUnlocked, PendingAction: fleet.PendingActionLock}, nil
+		}
+	}
+	// <<< OPENFRAME(windows-lock)
 	unlockPIN, err := svc.LockHost(ctx, req.HostID, req.ViewPin)
 	if err != nil {
 		return fleet.LockHostResponse{Err: err}, nil

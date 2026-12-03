@@ -121,6 +121,12 @@ VALUES
 `
 	)
 
+	// >>> OPENFRAME(windows-lock): fleetd runs only Fleet's own scripts in OpenFrame mode — openframe/docs/windows-lock.md
+	if err := openframeRefuseScript(ctx, isInternal); err != nil {
+		return "", 0, err
+	}
+	// <<< OPENFRAME(windows-lock)
+
 	execID := uuid.New().String()
 	result, err := tx.ExecContext(ctx, insUAStmt,
 		request.HostID,

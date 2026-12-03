@@ -1261,6 +1261,12 @@ type Service interface {
 	OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error)
 	// <<< OPENFRAME(windows-disk-encryption)
 
+	// >>> OPENFRAME(windows-lock): BitLocker hard lock of Windows hosts — openframe/docs/windows-lock.md
+	// OpenframeLockWindowsHost queues the lock of a Windows host, which restarts it to the BitLocker recovery screen
+	// with the message, if any. It reports false, having done nothing, for a host of another platform.
+	OpenframeLockWindowsHost(ctx context.Context, hostID uint, message string) (bool, error)
+	// <<< OPENFRAME(windows-lock)
+
 	// NewMDMUnsupportedConfigProfile is called when a profile with an
 	// unsupported extension is uploaded.
 	NewMDMUnsupportedConfigProfile(ctx context.Context, teamID uint, filename string) error

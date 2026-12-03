@@ -655,6 +655,10 @@ func (svc *Service) GetOrbitConfig(ctx context.Context) (fleet.OrbitConfig, erro
 		}
 	}
 
+	// >>> OPENFRAME(windows-lock): a locked Windows host that checks in was unlocked with its recovery key — openframe/docs/windows-lock.md
+	svc.openframeQueueWindowsUnlock(ctx, host)
+	// <<< OPENFRAME(windows-lock)
+
 	// load the (active, ready to execute) pending script executions for that host
 	pending, err := svc.ds.ListReadyToExecuteScriptsForHost(ctx, host.ID, appConfig.ServerSettings.ScriptsDisabled)
 	if err != nil {
@@ -1184,6 +1188,9 @@ func (svc *Service) SaveHostScriptResult(ctx context.Context, result *fleet.Host
 	if err != nil {
 		return ctxerr.Wrap(ctx, err, "save host script result")
 	}
+	// >>> OPENFRAME(windows-lock): what a Windows lock or unlock did — openframe/docs/windows-lock.md
+	svc.openframeRecordWindowsLockResult(ctx, host, action, hsr)
+	// <<< OPENFRAME(windows-lock)
 
 	// FIXME: datastore implementation of action seems rather brittle, can it be refactored?
 	var fromSetupExperience bool

@@ -1,0 +1,507 @@
+// OPENFRAME(windows-lock)
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	activity_api "github.com/fleetdm/fleet/v4/server/activity/api"
+	"github.com/fleetdm/fleet/v4/server/authz"
+	"github.com/fleetdm/fleet/v4/server/config"
+	"github.com/fleetdm/fleet/v4/server/contexts/ctxdb"
+	"github.com/fleetdm/fleet/v4/server/contexts/viewer"
+	"github.com/fleetdm/fleet/v4/server/fleet"
+	microsoft_mdm "github.com/fleetdm/fleet/v4/server/mdm/microsoft"
+	"github.com/fleetdm/fleet/v4/server/mock"
+	"github.com/google/uuid"
+	"github.com/gorilla/mux"
+	"github.com/stretchr/testify/require"
+)
+
+const openframeTestRecoveryKey = "111111-222222-333333-444444-555555-666666-777777-888888"
+
+type openframeWindowsLockFixture struct {
+	svc      fleet.Service
+	impl     *Service
+	ctx      context.Context
+	baseCtx  context.Context
+	ds       *mock.Store
+	host     *fleet.Host
+	status   *fleet.HostLockWipeStatus
+	key      *fleet.HostDiskEncryptionKey
+	keyErr   error
+	request  *fleet.HostScriptRequestPayload
+	refs     fleet.OpenframeHostMDMActionRefs
+	expected fleet.OpenframeHostMDMActionRefs
+	lockErr  error
+
+	statusOnPrimary bool
+	activities      []activity_api.ActivityDetails
+}
+
+func newOpenframeWindowsLockFixture(t *testing.T) *openframeWindowsLockFixture {
+	cfg := config.TestConfig()
+	cfg.MDM.WindowsWSTEPIdentityCert = "testdata/server.pem"
+	cfg.MDM.WindowsWSTEPIdentityKey = "testdata/server.key"
+	cert, err := tls.LoadX509KeyPair(cfg.MDM.WindowsWSTEPIdentityCert, cfg.MDM.WindowsWSTEPIdentityKey)
+	require.NoError(t, err)
+	encrypted, err := microsoft_mdm.Encrypt(openframeTestRecoveryKey+"\n", cert.Leaf)
+	require.NoError(t, err)
+
+	f := &openframeWindowsLockFixture{
+		ds: new(mock.Store),
+		host: &fleet.Host{
+			ID: 1, UUID: "uuid-1", Hostname: "pc-1", Platform: "windows", TeamID: new(uint(7)),
+			OrbitNodeKey: new("orbit-key"), ScriptsEnabled: new(true),
+		},
+		status: &fleet.HostLockWipeStatus{HostFleetPlatform: "windows"},
+		key:    &fleet.HostDiskEncryptionKey{HostID: 1, Base64Encrypted: encrypted},
+	}
+	opts := &TestServerOpts{}
+	f.svc, f.ctx = newTestServiceWithConfig(t, f.ds, cfg, nil, nil, opts)
+	f.impl = f.svc.(validationMiddleware).Service.(*Service)
+	f.baseCtx = f.ctx
+	opts.ActivityMock.NewActivityFunc = func(_ context.Context, _ *activity_api.User, details activity_api.ActivityDetails) error {
+		f.activities = append(f.activities, details)
+		return nil
+	}
+	f.ctx = fleet.NewOpenframeModeContext(viewer.NewContext(f.ctx, viewer.Viewer{User: &fleet.User{ID: 3, GlobalRole: new(fleet.RoleAdmin)}}))
+
+	f.ds.HostFunc = func(_ context.Context, id uint) (*fleet.Host, error) {
+		if id != f.host.ID {
+			return nil, newNotFoundError()
+		}
+		return f.host, nil
+	}
+	f.ds.GetHostLockWipeStatusFunc = func(ctx context.Context, _ *fleet.Host) (*fleet.HostLockWipeStatus, error) {
+		f.statusOnPrimary = ctxdb.IsPrimaryRequired(ctx)
+		return f.status, nil
+	}
+	f.ds.GetHostDiskEncryptionKeyFunc = func(_ context.Context, hostID uint) (*fleet.HostDiskEncryptionKey, error) {
+		require.Equal(t, f.host.ID, hostID)
+		return f.key, f.keyErr
+	}
+	f.ds.OpenframeHostMDMActionRefsFunc = func(_ context.Context, hostID uint) (fleet.OpenframeHostMDMActionRefs, error) {
+		require.Equal(t, f.host.ID, hostID)
+		return f.refs, nil
+	}
+	f.ds.OpenframeLockWindowsHostViaScriptFunc = func(_ context.Context, request *fleet.HostScriptRequestPayload, expected fleet.OpenframeHostMDMActionRefs) error {
+		f.request, f.expected = request, expected
+		return f.lockErr
+	}
+	return f
+}
+
+func (f *openframeWindowsLockFixture) lock(message string) (bool, error) {
+	return f.svc.OpenframeLockWindowsHost(f.ctx, f.host.ID, message)
+}
+
+func openframeTestKeyHash(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestOpenframeLockWindowsHostQueuesScript(t *testing.T) {
+	f := newOpenframeWindowsLockFixture(t)
+	message := "Property of Example Ltd. Call +1 555 0100 — ünïcödé"
+
+	locked, err := f.lock(message)
+	require.NoError(t, err)
+	require.True(t, locked)
+
+	require.Equal(t, f.host.ID, f.request.HostID)
+	require.True(t, f.statusOnPrimary, "the status is read where the references are")
+	require.Equal(t, new(uint(3)), f.request.UserID)
+	script := f.request.ScriptContents
+	require.Contains(t, script, "$keyHash = '"+openframeTestKeyHash(openframeTestRecoveryKey)+"'", "the key is trimmed before hashing")
+	require.Contains(t, script, "FromBase64String('"+base64.StdEncoding.EncodeToString([]byte(message))+"')")
+	require.NotContains(t, script, openframeTestRecoveryKey, "the script never carries the key")
+	require.NotContains(t, script, "Example Ltd", "the message is only in base64")
+	require.Contains(t, script, "& manage-bde.exe -forcerecovery $drive 2>&1")
+	require.Less(t, strings.Index(script, "$ErrorActionPreference = 'Continue'"), strings.Index(script, "-forcerecovery"),
+		"manage-bde's error output doesn't end the script before the cleanup")
+	require.Regexp(t, `\$lockId = '[0-9a-f-]{36}'`, script)
+	require.Less(t, strings.Index(script, "BitLockerLastLockId -eq $lockId"), strings.Index(script, "Get-BitLockerVolume"),
+		"a lock that ran already does nothing")
+	require.Less(t, strings.Index(script, "Register-ScheduledTask"), strings.Index(script, "-forcerecovery"),
+		"the startup task that restores the TPM protector is there before the TPM protector is gone")
+	require.Contains(t, script, "[Microsoft.Win32.RegistryOptions]::Volatile")
+	require.Contains(t, script, "$unlockCommand = '"+openframePowerShellEncodedCommand(openframeWindowsUnlockScript)+"'")
+	require.Contains(t, script, "shutdown.exe /r /f /t 30")
+	require.Less(t, strings.Index(script, "$keyOnDrive"), strings.Index(script, "-forcerecovery"), "the key is checked on the PC first")
+
+	require.Equal(t, []activity_api.ActivityDetails{
+		fleet.ActivityTypeLockedHost{HostID: f.host.ID, HostDisplayName: "pc-1"},
+	}, f.activities)
+}
+
+func TestOpenframeLockWindowsHostMessageLength(t *testing.T) {
+	f := newOpenframeWindowsLockFixture(t)
+	_, err := f.lock(strings.Repeat("é", fleet.OpenframeWindowsLockMessageMaxLength))
+	require.NoError(t, err, "the limit counts characters, not bytes")
+
+	f = newOpenframeWindowsLockFixture(t)
+	locked, err := f.lock("")
+	require.NoError(t, err)
+	require.True(t, locked)
+	require.Contains(t, f.request.ScriptContents, "FromBase64String('')")
+}
+
+func TestOpenframeLockWindowsHostRefused(t *testing.T) {
+	cases := []struct {
+		name    string
+		message string
+		setup   func(f *openframeWindowsLockFixture)
+		status  int
+		msg     string
+	}{
+		{"message too long", strings.Repeat("a", fleet.OpenframeWindowsLockMessageMaxLength+1), nil, http.StatusUnprocessableEntity, "up to 240 characters"},
+		{"message with a line break", "call\nme", nil, http.StatusUnprocessableEntity, "line breaks"},
+		{"message not UTF-8", "\xff", nil, http.StatusUnprocessableEntity, "up to 240 characters"},
+		{"scripts off in fleetd", "", func(f *openframeWindowsLockFixture) { f.host.ScriptsEnabled = new(false) }, http.StatusUnprocessableEntity, "doesn't run scripts"},
+		{"scripts unknown", "", func(f *openframeWindowsLockFixture) { f.host.ScriptsEnabled = nil }, http.StatusUnprocessableEntity, "doesn't run scripts"},
+		{"no fleetd", "", func(f *openframeWindowsLockFixture) { f.host.OrbitNodeKey = nil }, http.StatusUnprocessableEntity, "doesn't run scripts"},
+		{"pending lock", "", func(f *openframeWindowsLockFixture) {
+			f.status.LockScript = &fleet.HostScriptResult{}
+		}, http.StatusUnprocessableEntity, "pending lock"},
+		{"locked", "", func(f *openframeWindowsLockFixture) {
+			f.status.LockScript = &fleet.HostScriptResult{ExitCode: new(int64(0))}
+		}, http.StatusUnprocessableEntity, "already locked"},
+		{"pending unlock", "", func(f *openframeWindowsLockFixture) {
+			f.status.UnlockScript = &fleet.HostScriptResult{}
+		}, http.StatusUnprocessableEntity, "pending unlock"},
+		{"pending wipe", "", func(f *openframeWindowsLockFixture) {
+			f.status.WipeMDMCommand = &fleet.MDMCommand{}
+		}, http.StatusUnprocessableEntity, "pending wipe"},
+		{"wiped", "", func(f *openframeWindowsLockFixture) {
+			f.status.WipeMDMCommand = &fleet.MDMCommand{}
+			f.status.WipeMDMCommandResult = &fleet.MDMCommandResult{Status: "200"}
+		}, http.StatusConflict, "already wiped"},
+		{"no key", "", func(f *openframeWindowsLockFixture) { f.key, f.keyErr = nil, newNotFoundError() }, http.StatusUnprocessableEntity, "Lock needs BitLocker"},
+		{"key with a client error only", "", func(f *openframeWindowsLockFixture) {
+			f.key = &fleet.HostDiskEncryptionKey{HostID: 1, ClientError: "no TPM"}
+		}, http.StatusUnprocessableEntity, "Lock needs BitLocker"},
+		{"key not decryptable", "", func(f *openframeWindowsLockFixture) {
+			f.key = &fleet.HostDiskEncryptionKey{HostID: 1, Base64Encrypted: base64.StdEncoding.EncodeToString([]byte("not cms"))}
+		}, http.StatusUnprocessableEntity, "Lock needs BitLocker"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOpenframeWindowsLockFixture(t)
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			locked, err := f.lock(tc.message)
+			require.False(t, locked)
+			require.ErrorContains(t, err, tc.msg)
+			status := http.StatusUnprocessableEntity
+			var withStatus interface{ Status() int }
+			if errors.As(err, &withStatus) {
+				status = withStatus.Status()
+			} else {
+				var invalid *fleet.InvalidArgumentError
+				require.ErrorAs(t, err, &invalid)
+			}
+			require.Equal(t, tc.status, status)
+			require.False(t, f.ds.OpenframeLockWindowsHostViaScriptFuncInvoked)
+			require.Empty(t, f.activities)
+		})
+	}
+}
+
+func TestOpenframeLockWindowsHostAccess(t *testing.T) {
+	t.Run("another tenant's host", func(t *testing.T) {
+		f := newOpenframeWindowsLockFixture(t)
+		_, err := f.svc.OpenframeLockWindowsHost(f.ctx, 2, "")
+		require.True(t, fleet.IsNotFound(err))
+		require.False(t, f.ds.GetHostDiskEncryptionKeyFuncInvoked)
+	})
+	t.Run("observer", func(t *testing.T) {
+		f := newOpenframeWindowsLockFixture(t)
+		ctx := fleet.NewOpenframeModeContext(viewer.NewContext(f.baseCtx, viewer.Viewer{User: &fleet.User{ID: 4, GlobalRole: new(fleet.RoleObserver)}}))
+		_, err := f.svc.OpenframeLockWindowsHost(ctx, f.host.ID, "")
+		var forbidden *authz.Forbidden
+		require.ErrorAs(t, err, &forbidden)
+		require.False(t, f.ds.OpenframeLockWindowsHostViaScriptFuncInvoked)
+	})
+	t.Run("another platform", func(t *testing.T) {
+		f := newOpenframeWindowsLockFixture(t)
+		f.host.Platform = "darwin"
+		locked, err := f.lock("")
+		require.NoError(t, err)
+		require.False(t, locked, "left to upstream")
+		require.False(t, f.ds.GetHostLockWipeStatusFuncInvoked)
+	})
+}
+
+func TestOpenframeLockEndpoint(t *testing.T) {
+	call := func(f *openframeWindowsLockFixture, ctx context.Context) fleet.LockHostResponse {
+		t.Helper()
+		resp, err := lockHostEndpoint(ctx, &fleet.LockHostRequest{HostID: f.host.ID, OpenframeMessage: "call IT"}, f.svc)
+		require.NoError(t, err)
+		switch r := resp.(type) {
+		case *fleet.LockHostResponse:
+			return *r
+		case fleet.LockHostResponse:
+			return r
+		}
+		t.Fatalf("unexpected response %T", resp)
+		return fleet.LockHostResponse{}
+	}
+
+	f := newOpenframeWindowsLockFixture(t)
+	resp := call(f, f.ctx)
+	require.NoError(t, resp.Err)
+	require.Equal(t, fleet.PendingActionLock, resp.PendingAction)
+	require.Equal(t, fleet.DeviceStatusUnlocked, resp.DeviceStatus)
+	require.Contains(t, f.request.ScriptContents, base64.StdEncoding.EncodeToString([]byte("call IT")))
+
+	f = newOpenframeWindowsLockFixture(t)
+	f.host.Platform = "darwin"
+	require.ErrorIs(t, call(f, f.ctx).Err, fleet.ErrMissingLicense, "another platform goes to upstream")
+
+	f = newOpenframeWindowsLockFixture(t)
+	outside := viewer.NewContext(f.baseCtx, viewer.Viewer{User: &fleet.User{ID: 3, GlobalRole: new(fleet.RoleAdmin)}})
+	require.ErrorIs(t, call(f, outside).Err, fleet.ErrMissingLicense, "upstream outside OpenFrame mode")
+	require.False(t, f.ds.OpenframeLockWindowsHostViaScriptFuncInvoked)
+}
+
+func TestOpenframeWindowsLockResultActivities(t *testing.T) {
+	host := &fleet.Host{ID: 1, Hostname: "pc-1", Platform: "windows"}
+	exit := func(code int64) *fleet.HostScriptResult { return &fleet.HostScriptResult{ExitCode: &code} }
+	cases := []struct {
+		name     string
+		host     *fleet.Host
+		action   string
+		result   *fleet.HostScriptResult
+		outside  bool
+		expected []activity_api.ActivityDetails
+	}{
+		{"lock done", host, "lock_ref", exit(0), false, []activity_api.ActivityDetails{
+			fleet.ActivityTypeOpenframeLockCompletedHost{HostID: 1, HostDisplayName: "pc-1", HostPlatform: "windows"},
+		}},
+		{"lock failed", host, "lock_ref", exit(3), false, []activity_api.ActivityDetails{
+			fleet.ActivityTypeOpenframeLockFailedHost{HostID: 1, HostDisplayName: "pc-1", HostPlatform: "windows", ExitCode: 3},
+		}},
+		{"unlocked", host, "unlock_ref", exit(0), false, []activity_api.ActivityDetails{
+			fleet.ActivityTypeUnlockedHost{HostID: 1, HostDisplayName: "pc-1", HostPlatform: "windows"},
+		}},
+		{"not restarted yet", host, "unlock_ref", exit(10), false, nil},
+		{"TPM protector not added back", host, "unlock_ref", exit(11), false, []activity_api.ActivityDetails{
+			fleet.ActivityTypeOpenframeUnlockFailedHost{HostID: 1, HostDisplayName: "pc-1", HostPlatform: "windows", ExitCode: 11},
+		}},
+		{"another script", host, "", exit(0), false, nil},
+		{"wipe", host, "wipe_ref", exit(0), false, nil},
+		{"duplicate result", host, "lock_ref", nil, false, nil},
+		{"canceled", host, "lock_ref", &fleet.HostScriptResult{Canceled: true, ExitCode: new(int64(0))}, false, nil},
+		{"no exit code", host, "lock_ref", &fleet.HostScriptResult{}, false, nil},
+		{"linux", &fleet.Host{ID: 2, Platform: "ubuntu"}, "lock_ref", exit(0), false, nil},
+		{"outside OpenFrame mode", host, "lock_ref", exit(0), true, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOpenframeWindowsLockFixture(t)
+			ctx := f.ctx
+			if tc.outside {
+				ctx = f.baseCtx
+			}
+			f.impl.openframeRecordWindowsLockResult(ctx, tc.host, tc.action, tc.result)
+			require.Equal(t, tc.expected, f.activities)
+		})
+	}
+}
+
+func TestOpenframeLockActivities(t *testing.T) {
+	completed := fleet.ActivityTypeOpenframeLockCompletedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows"}
+	require.Equal(t, "completed_lock", completed.ActivityName())
+	require.Equal(t, []uint{42}, completed.HostIDs())
+	require.True(t, completed.WasFromAutomation())
+	details, err := json.Marshal(completed)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"host_id": 42, "host_display_name": "pc-1", "host_platform": "windows"}`, string(details))
+
+	failed := fleet.ActivityTypeOpenframeLockFailedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows", ExitCode: 3}
+	require.Equal(t, "failed_lock", failed.ActivityName())
+	require.Equal(t, []uint{42}, failed.HostIDs())
+	require.True(t, failed.WasFromAutomation())
+	details, err = json.Marshal(failed)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"host_id": 42, "host_display_name": "pc-1", "host_platform": "windows", "exit_code": 3}`, string(details))
+
+	unlockFailed := fleet.ActivityTypeOpenframeUnlockFailedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows", ExitCode: 11}
+	require.Equal(t, "failed_unlock", unlockFailed.ActivityName())
+	require.Equal(t, []uint{42}, unlockFailed.HostIDs())
+	require.True(t, unlockFailed.WasFromAutomation())
+	details, err = json.Marshal(unlockFailed)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"host_id": 42, "host_display_name": "pc-1", "host_platform": "windows", "exit_code": 11}`, string(details))
+}
+
+func TestOpenframeWindowsUnlockQueuedOnCheckIn(t *testing.T) {
+	cases := []struct {
+		name    string
+		host    *fleet.Host
+		outside bool
+		queued  bool
+	}{
+		{"Windows host", &fleet.Host{ID: 1, Platform: "windows"}, false, true},
+		{"Linux host", &fleet.Host{ID: 1, Platform: "ubuntu"}, false, false},
+		{"outside OpenFrame mode", &fleet.Host{ID: 1, Platform: "windows"}, true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newOpenframeWindowsLockFixture(t)
+			f.ds.OpenframeQueueWindowsUnlockFunc = func(_ context.Context, hostID uint, script string) (bool, error) {
+				require.Equal(t, tc.host.ID, hostID)
+				require.Equal(t, openframeWindowsUnlockScript, script)
+				return true, nil
+			}
+			ctx := f.ctx
+			if tc.outside {
+				ctx = f.baseCtx
+			}
+			f.impl.openframeQueueWindowsUnlock(ctx, tc.host)
+			require.Equal(t, tc.queued, f.ds.OpenframeQueueWindowsUnlockFuncInvoked)
+		})
+	}
+
+	f := newOpenframeWindowsLockFixture(t)
+	f.ds.OpenframeQueueWindowsUnlockFunc = func(context.Context, uint, string) (bool, error) {
+		return false, errors.New("database is down")
+	}
+	f.impl.openframeQueueWindowsUnlock(f.ctx, &fleet.Host{ID: 1, Platform: "windows"})
+	require.True(t, f.ds.OpenframeQueueWindowsUnlockFuncInvoked, "an error doesn't fail the check-in")
+}
+
+func TestOpenframeWindowsUnlockScript(t *testing.T) {
+	script := openframeWindowsUnlockScript
+	require.Contains(t, script, `if (Test-Path "HKLM:\$bootKeyPath")`)
+	require.NotContains(t, script, "LastBootUpTime", "the restart isn't told by the clock")
+	require.Contains(t, script, "exit "+strconv.Itoa(fleet.OpenframeWindowsUnlockNotRestarted))
+	require.Contains(t, script, "Add-BitLockerKeyProtector -MountPoint $drive -TpmProtector")
+	require.Less(t, strings.Index(script, "exit 10"), strings.Index(script, "Add-BitLockerKeyProtector"), "nothing changes before the PC restarted")
+	require.Contains(t, script, "Restore-RecoveryMessage $state")
+	require.Contains(t, script, "Unregister-ScheduledTask")
+}
+
+func TestOpenframePowerShellEncodedCommand(t *testing.T) {
+	decoded, err := base64.StdEncoding.DecodeString(openframePowerShellEncodedCommand("exit 0 # é"))
+	require.NoError(t, err)
+	require.Equal(t, []byte{'e', 0, 'x', 0, 'i', 0, 't', 0, ' ', 0, '0', 0, ' ', 0, '#', 0, ' ', 0, 0xe9, 0}, decoded)
+	require.Less(t, len(openframeWindowsLockScript(uuid.NewString(), strings.Repeat("a", 64), strings.Repeat("é", 240))), 32000,
+		"the startup task's command stays under its length limit")
+}
+
+func TestOpenframeLockPassesTheReferencesRead(t *testing.T) {
+	f := newOpenframeWindowsLockFixture(t)
+	f.refs = fleet.OpenframeHostMDMActionRefs{LockRef: new("failed-lock"), WipeRef: nil}
+	_, err := f.lock("")
+	require.NoError(t, err)
+	require.Equal(t, f.refs, f.expected)
+
+	f = newOpenframeWindowsLockFixture(t)
+	f.lockErr = fleet.NewInvalidArgumentError("host_id", "The host's lock or wipe changed while it was being locked.")
+	locked, err := f.lock("")
+	require.False(t, locked)
+	require.ErrorContains(t, err, "changed while it was being locked")
+	require.Empty(t, f.activities, "a refused lock records nothing")
+}
+
+func TestOpenframeLockRequestBody(t *testing.T) {
+	decoder := makeDecoder(fleet.LockHostRequest{}, 1<<20)
+	decode := func(body string, header map[string]string) (*fleet.LockHostRequest, error) {
+		var reader *strings.Reader
+		if body != "" {
+			reader = strings.NewReader(body)
+		}
+		var req *http.Request
+		if reader == nil {
+			req = httptest.NewRequest(http.MethodPost, "/api/latest/fleet/hosts/7/lock", nil)
+		} else {
+			req = httptest.NewRequest(http.MethodPost, "/api/latest/fleet/hosts/7/lock", reader)
+		}
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		req = mux.SetURLVars(req, map[string]string{"id": "7"})
+		decoded, err := decoder(t.Context(), req)
+		if err != nil {
+			return nil, err
+		}
+		return decoded.(*fleet.LockHostRequest), nil
+	}
+
+	req, err := decode("", nil)
+	require.NoError(t, err, "upstream's callers send no body")
+	require.Equal(t, uint(7), req.HostID)
+	require.Empty(t, req.OpenframeMessage)
+
+	req, err = decode("", map[string]string{"Origin": "https://fleet.example"})
+	require.NoError(t, err, "nor does the browser")
+	require.Empty(t, req.OpenframeMessage)
+
+	req, err = decode(`{}`, nil)
+	require.NoError(t, err)
+	require.Empty(t, req.OpenframeMessage)
+
+	req, err = decode(`{"message": "Call IT"}`, map[string]string{"Content-Type": "application/json"})
+	require.NoError(t, err)
+	require.Equal(t, "Call IT", req.OpenframeMessage)
+
+	_, err = decode(`{"message":`, nil)
+	var badRequest *fleet.BadRequestError
+	require.ErrorAs(t, err, &badRequest)
+}
+
+func TestOpenframeWindowsUnlockDue(t *testing.T) {
+	cases := []struct {
+		name         string
+		sinceLock    time.Duration
+		attempts     int
+		sinceAttempt time.Duration
+		due          bool
+	}{
+		{"right after the lock", time.Minute, 0, 0, false},
+		{"after the first delay", fleet.OpenframeWindowsUnlockFirstDelay, 0, 0, true},
+		{"retry too soon", time.Hour, 1, 14 * time.Minute, false},
+		{"first retry", time.Hour, 1, 15 * time.Minute, true},
+		{"second retry waits twice as long", time.Hour, 2, 29 * time.Minute, false},
+		{"second retry", time.Hour, 2, 30 * time.Minute, true},
+		{"many retries wait the longest delay", 72 * time.Hour, 20, fleet.OpenframeWindowsUnlockMaxRetryDelay - time.Hour, false},
+		{"many retries after the longest delay", 72 * time.Hour, 20, fleet.OpenframeWindowsUnlockMaxRetryDelay, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.due, fleet.OpenframeWindowsUnlockDue(tc.sinceLock, tc.attempts, tc.sinceAttempt))
+		})
+	}
+}
+
+func TestOpenframePolicyScriptsNotQueued(t *testing.T) {
+	f := newOpenframeWindowsLockFixture(t)
+	f.ds.AppConfigFunc = func(context.Context) (*fleet.AppConfig, error) {
+		return &fleet.AppConfig{ServerSettings: fleet.ServerSettings{ScriptsDisabled: true}}, nil
+	}
+	failing := map[uint]*bool{1: new(false)}
+	process := func(ctx context.Context) error {
+		return f.impl.processScriptsForNewlyFailingPolicies(ctx, f.host.ID, f.host.TeamID, "windows", new("orbit-key"), new(true),
+			failing, map[uint]struct{}{1: {}})
+	}
+
+	require.NoError(t, process(f.ctx))
+	require.False(t, f.ds.AppConfigFuncInvoked, "OpenFrame mode stops before any policy's script is looked at")
+
+	require.NoError(t, process(f.baseCtx))
+	require.True(t, f.ds.AppConfigFuncInvoked, "upstream outside OpenFrame mode")
+}
