@@ -4424,6 +4424,11 @@ func (ds *Datastore) MDMResetEnrollment(ctx context.Context, hostUUID string, sc
 		if err != nil {
 			return ctxerr.Wrap(ctx, err, "resetting disk encryption key information for host")
 		}
+		// >>> OPENFRAME(windows-disk-encryption): the result goes with the key — openframe/docs/windows-disk-encryption.md
+		if err := openframeClearDiskEncryptionResults(ctx, tx, []uint{host.ID}); err != nil {
+			return err
+		}
+		// <<< OPENFRAME(windows-disk-encryption)
 
 		// Clear MDM-delivered certs for the same re-enroll-without-CheckOut
 		// cases (local wipe, restore from backup, manual MDM profile removal).

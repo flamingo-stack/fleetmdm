@@ -317,7 +317,9 @@ LIMIT 1`
 
 	var key fleet.HostArchivedDiskEncryptionKey
 	err := sqlx.GetContext(ctx, ds.reader(ctx), &key, fmt.Sprintf(sqlFmt, `WHERE host_id = ?`), host.ID)
-	if err == sql.ErrNoRows && host.HardwareSerial != "" {
+	// >>> OPENFRAME(windows-disk-encryption): in OpenFrame mode or pinned to a tenant a key is never looked up by serial: it can be another machine's, of any tenant — openframe/docs/windows-disk-encryption.md
+	if err == sql.ErrNoRows && host.HardwareSerial != "" && openframeArchivedKeyBySerial(ctx) {
+		// <<< OPENFRAME(windows-disk-encryption)
 		// If we didn't find a key by host ID, try to find it by hardware serial.
 		ds.logger.DebugContext(ctx, "get archived disk encryption key by host serial", "serial", host.HardwareSerial, "host_id", host.ID)
 		err = sqlx.GetContext(ctx, ds.reader(ctx), &key, fmt.Sprintf(sqlFmt, `WHERE hardware_serial = ?`), host.HardwareSerial)
@@ -380,5 +382,10 @@ func bulkDeleteHostDiskEncryptionKeysDB(ctx context.Context, tx sqlx.ExtContext,
 	}
 
 	_, err = tx.ExecContext(ctx, deleteStmt, deleteArgs...)
-	return err
+	// >>> OPENFRAME(windows-disk-encryption): the result goes with the key — openframe/docs/windows-disk-encryption.md
+	if err != nil {
+		return err
+	}
+	return openframeClearDiskEncryptionResults(ctx, tx, hostIDs)
+	// <<< OPENFRAME(windows-disk-encryption)
 }

@@ -2,13 +2,12 @@
 /* eslint-disable @typescript-eslint/no-var-requires */
 
 const { spawnSync } = require("child_process");
-const { existsSync, mkdirSync } = require("fs");
+const { existsSync, mkdirSync, rmSync } = require("fs");
 const { type } = require("os");
 const { join } = require("path");
 const { arch } = require("process");
 
 const axios = require("axios");
-const { rimrafSync } = require("rimraf");
 const { extract } = require("tar");
 const { version } = require("./package.json");
 
@@ -49,15 +48,10 @@ const install = async () => {
   try {
     const response = await axios({ url, responseType: "stream" });
 
+    // >>> OPENFRAME(fleetctl-npm-tar8): tar 8 extract() takes the stream as input and returns a promise — openframe/docs/upstream-sync-conflict-resolution.md
     // Strip the outer directory when extracting. Just get the binary.
-    const tarWriter = extract({ strip: 1, cwd: installDir });
-    response.data.pipe(tarWriter);
-
-    // Need to return a promise with the writer to ensure we can await for it to complete.
-    return new Promise((resolve, reject) => {
-      tarWriter.on("finish", resolve);
-      tarWriter.on("error", reject);
-    });
+    return await extract({ input: response.data, strip: 1, cwd: installDir });
+    // <<< OPENFRAME(fleetctl-npm-tar8)
   } catch (err) {
     if (axios.isAxiosError(err)) {
       throw new Error(`download archive ${url}: ${err.message}`);
@@ -70,7 +64,7 @@ const install = async () => {
 const run = async () => {
   if (!existsSync(binPath)) {
     // Remove any existing binaries before installing the new one.
-    rimrafSync(binDir);
+    rmSync(binDir, { recursive: true, force: true });
     console.log(`Installing fleetctl ${strippedVersion}...`);
     try {
       await install();

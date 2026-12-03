@@ -1255,6 +1255,12 @@ type Service interface {
 	OpenframeResendWindowsProfile(ctx context.Context, profileUUID string, hostID uint) error
 	// <<< OPENFRAME(windows-profile-hosts)
 
+	// >>> OPENFRAME(windows-disk-encryption): BitLocker required per host — openframe/docs/windows-disk-encryption.md
+	// OpenframeSetHostsDiskEncryption requires the Windows hosts to encrypt, or lifts that, and returns how many hosts it
+	// applied to.
+	OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error)
+	// <<< OPENFRAME(windows-disk-encryption)
+
 	// NewMDMUnsupportedConfigProfile is called when a profile with an
 	// unsupported extension is uploaded.
 	NewMDMUnsupportedConfigProfile(ctx context.Context, teamID uint, filename string) error

@@ -587,6 +587,7 @@ var hostRefs = []string{
 	"host_disks",
 	"host_updates",
 	"host_disk_encryption_keys",
+	"openframe_host_disk_encryption", // OPENFRAME(windows-disk-encryption)
 	"host_software_installed_paths",
 	"host_software_windows_details", // OPENFRAME(software-windows-details)
 	"query_results",
@@ -3773,6 +3774,11 @@ func (ds *Datastore) AddHostsToTeam(ctx context.Context, params *fleet.AddHostsT
 				if err := cleanupDiskEncryptionKeysOnTeamChangeDB(ctx, tx, hostIDsBatch, teamID); err != nil {
 					return ctxerr.Wrap(ctx, err, "AddHostsToTeam cleanup disk encryption keys")
 				}
+				// >>> OPENFRAME(windows-disk-encryption): the tenant a host left no longer requires it — openframe/docs/windows-disk-encryption.md
+				if err := openframeLiftDiskEncryptionOnTeamChange(ctx, tx, hostIDsBatch, teamID); err != nil {
+					return ctxerr.Wrap(ctx, err, "AddHostsToTeam lift disk encryption requirement")
+				}
+				// <<< OPENFRAME(windows-disk-encryption)
 
 				return nil
 			},

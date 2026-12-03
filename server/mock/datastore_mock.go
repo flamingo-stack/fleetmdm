@@ -868,6 +868,12 @@ type OpenframeCheckWindowsWipeDeliveryFunc func(ctx context.Context, enrollmentI
 
 type OpenframeCancelWindowsWipeFunc func(ctx context.Context, wipe fleet.OpenframeWindowsWipe) (bool, error)
 
+type OpenframeSetHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uint, required bool) (uint, error)
+
+type OpenframeHostDiskEncryptionFunc func(ctx context.Context, host *fleet.Host) (fleet.OpenframeDiskEncryption, error)
+
+type OpenframeRecordDiskEncryptionResultFunc func(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error
+
 type OpenframeRefuseSharedHardwareUUIDFunc func(ctx context.Context, hostID uint, hardwareUUID string) error
 
 type UpdateHostFunc func(ctx context.Context, host *fleet.Host) error
@@ -3428,6 +3434,15 @@ type DataStore struct {
 
 	OpenframeCancelWindowsWipeFunc        OpenframeCancelWindowsWipeFunc
 	OpenframeCancelWindowsWipeFuncInvoked bool
+
+	OpenframeSetHostsDiskEncryptionFunc        OpenframeSetHostsDiskEncryptionFunc
+	OpenframeSetHostsDiskEncryptionFuncInvoked bool
+
+	OpenframeHostDiskEncryptionFunc        OpenframeHostDiskEncryptionFunc
+	OpenframeHostDiskEncryptionFuncInvoked bool
+
+	OpenframeRecordDiskEncryptionResultFunc        OpenframeRecordDiskEncryptionResultFunc
+	OpenframeRecordDiskEncryptionResultFuncInvoked bool
 
 	OpenframeRefuseSharedHardwareUUIDFunc        OpenframeRefuseSharedHardwareUUIDFunc
 	OpenframeRefuseSharedHardwareUUIDFuncInvoked bool
@@ -8325,6 +8340,27 @@ func (s *DataStore) OpenframeCancelWindowsWipe(ctx context.Context, wipe fleet.O
 	s.OpenframeCancelWindowsWipeFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeCancelWindowsWipeFunc(ctx, wipe)
+}
+
+func (s *DataStore) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error) {
+	s.mu.Lock()
+	s.OpenframeSetHostsDiskEncryptionFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeSetHostsDiskEncryptionFunc(ctx, hostIDs, required)
+}
+
+func (s *DataStore) OpenframeHostDiskEncryption(ctx context.Context, host *fleet.Host) (fleet.OpenframeDiskEncryption, error) {
+	s.mu.Lock()
+	s.OpenframeHostDiskEncryptionFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeHostDiskEncryptionFunc(ctx, host)
+}
+
+func (s *DataStore) OpenframeRecordDiskEncryptionResult(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error {
+	s.mu.Lock()
+	s.OpenframeRecordDiskEncryptionResultFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeRecordDiskEncryptionResultFunc(ctx, host, clientError, keyStored)
 }
 
 func (s *DataStore) OpenframeRefuseSharedHardwareUUID(ctx context.Context, hostID uint, hardwareUUID string) error {
