@@ -380,8 +380,8 @@ func (r BatchScriptRunResponse) Error() error { return r.Err }
 type LockHostRequest struct {
 	HostID  uint `url:"id"`
 	ViewPin bool `query:"view_pin,optional"`
-	// >>> OPENFRAME(windows-lock): the message a Windows lock shows on the BitLocker recovery screen — openframe/docs/windows-lock.md
-	OpenframeMessage string `json:"message"`
+	// >>> OPENFRAME(windows-lock): the message a Windows lock shows on the BitLocker recovery screen, read by DecodeBody, as the body is optional — openframe/docs/windows-lock.md
+	OpenframeMessage string
 	// <<< OPENFRAME(windows-lock)
 }
 
