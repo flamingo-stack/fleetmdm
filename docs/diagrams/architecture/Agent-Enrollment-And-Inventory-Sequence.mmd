@@ -1,0 +1,25 @@
+sequenceDiagram
+    participant Agent as "fleetd / orbit"
+    participant Client as "OrbitClient"
+    participant API as "Fleet Server API"
+    participant Auth as "OpenFrame Auth Manager"
+    participant DB as "MySQL"
+    participant Cache as "Redis"
+    participant Stream as "OpenFrame Stream"
+
+    Agent->>Client: enroll with secret
+    Client->>Auth: obtain/verify bearer token (openframe mode)
+    Auth-->>Client: token
+    Client->>API: POST enroll (node key request)
+    API->>DB: persist host, assign node key
+    API-->>Client: node key
+    loop config polling
+        Client->>API: request config
+        API->>Cache: read/write live-query state
+        API-->>Client: osquery config, policies
+        Agent->>Client: submit inventory and policy results
+        Client->>API: POST results
+        API->>DB: store inventory, compliance
+        API->>Stream: publish event
+        Stream->>Stream: Kafka to Pinot
+    end

@@ -4,10 +4,9 @@ This directory contains Mermaid diagrams generated from architecture analysis.
 
 ## Diagrams
 
-- **[High-Level System Architecture](./high-level-system-architecture.mmd)** - `.mmd` file
-- **[Component Relationships](./component-relationships.mmd)** - `.mmd` file
-- **[Agent Enrollment and Inventory Collection](./agent-enrollment-and-inventory-collection.mmd)** - `.mmd` file
-- **[Policy and Compliance Flow](./policy-and-compliance-flow.mmd)** - `.mmd` file
+- **[Architecture](./Architecture.mmd)** - `.mmd` file
+- **[Component Relationships](./Component-Relationships.mmd)** - `.mmd` file
+- **[Agent Enrollment And Inventory Sequence](./Agent-Enrollment-And-Inventory-Sequence.mmd)** - `.mmd` file
 
 ## Viewing Diagrams
 

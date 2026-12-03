@@ -1,322 +1,173 @@
 # Contributing Guidelines
 
-Thank you for contributing to FleetMDM! This document describes our code style conventions, branch naming strategy, commit format, and pull request process.
+FleetMDM (`flamingo-stack/fleetmdm`) is Flamingo's fork of the open-source [Fleet](https://fleetdm.com) device management platform, extended for the [OpenFrame](https://openframe.ai) unified MSP ecosystem. It ships a Go backend service (`cmd/fleet`), the `fleetctl` CLI, the `orbit`/`fleetd` agent, a React/TypeScript web console (`frontend/`), and an Enterprise Chrome-extension agent (`ee/fleetd-chrome`). This document explains how to propose and land a change: code style, branching, commit messages, the pull request process, and what the review checklist expects.
 
-## Community First
+> This repository does not use GitHub Issues or GitHub Discussions. Day-to-day coordination happens on the OpenMSP Slack community (https://www.openmsp.ai/, invite: https://join.slack.com/t/openmsp/shared_invite/zt-36bl7mx0h-3~U2nFH6nqHqoTPXMaHEHA). Open a pull request directly against `https://github.com/flamingo-stack/fleetmdm/pulls` rather than filing an issue first.
 
-All community discussion, questions, bug reports, and feature requests happen in the **OpenMSP Slack** — not GitHub Issues or Discussions.
+## Before You Start
 
-- **Join:** [openmsp.ai](https://www.openmsp.ai/)
-- **Invite link:** [join.slack.com/t/openmsp/...](https://join.slack.com/t/openmsp/shared_invite/zt-36bl7mx0h-3~U2nFH6nqHqoTPXMaHEHA)
-- **Repository:** [github.com/flamingo-stack/fleetmdm](https://github.com/flamingo-stack/fleetmdm)
+Read the broader development context first:
 
-Before starting a significant contribution, discuss it in Slack to align on approach.
+- `../../getting-started/introduction.md` and `../../getting-started/prerequisites.md` for what you need installed.
+- `../../getting-started/quick-start.md` and `../../getting-started/first-steps.md` to get a working environment.
+- `../setup/environment.md` and `../setup/local-development.md` for the day-to-day dev loop.
+- `../architecture/README.md` and `../../reference/architecture/overview.md` for how the server, agents, MDM stacks, and OpenFrame integration fit together.
+- `../testing/README.md` before you write tests for a change.
+- `../security/README.md` if your change touches authentication, certificates, MDM enrollment, or secrets handling.
 
----
+## This Is a Tracked Fork
+
+FleetMDM is synced weekly from upstream `fleetdm/fleet` (see the scheduled `Sync from upstream fleet` workflow, which merges `upstream/main` into a `sync/upstream-main` branch and opens a pull request). Because of this, **any edit to a file that originated upstream must be wrapped in sentinel comments** so the next upstream sync can locate and re-apply Flamingo-specific logic:
+
+```go
+// >>> OPENFRAME(<slug>): <why> — openframe/docs/<doc>.md
+... your fork-specific change ...
+// <<< OPENFRAME(<slug>)
+```
+
+This is an enforced, active review rule (`FLEETMDM-001`) covering `**/*.go`, `**/*.yaml`, and `**/*.tpl`. Real examples of the pattern live in `cmd/fleet/cron_registration.go`, `cmd/fleet/openframe_windows_wstep.go`, and `client/orbit_client.go`. Net-new, fork-only code under paths like `server/service/openframe/` is exempt — it never existed upstream, so there is nothing to reconcile.
+
+A pull request that edits a shared upstream file without these sentinels will be rejected by the automated reviewer.
 
 ## Code Style and Conventions
 
-### Go Style
+### Go
 
-Follow standard Go conventions enforced by `goimports` and `staticcheck`:
+- Formatting and linting are enforced by `.golangci.yml` (golangci-lint v2 config) at the repository root, covering `gofmt`, `govet`, `errcheck`, `staticcheck`, `revive`, `gosec`, `gocritic`, `ineffassign`, `unconvert`, `unused`, `rowserrcheck`, `sqlclosecheck`, `nilnesserr`, and `depguard`.
+- `depguard` forbids importing `github.com/pkg/errors` (use `ctxerr` where a `context.Context` is available, or stdlib `errors.New` / `fmt.Errorf` with `%w`) and forbids `github.com/valyala/fastjson` / `fasttemplate`.
+- `forbidigo` forbids bare `print`/`println`, and forbids the context-less `slog.Debug/Info/Warn/Error` package-level calls — use a specific `*slog.Logger` instance with the `*Context` variants instead.
+- Several active, enforced rules govern server-layer Go code specifically:
+  - **FLEETMDM-002**: inside `cmd/`, `server/`, and `ee/server/`, create errors with `ctxerr.New(ctx, ...)` / `ctxerr.Wrap(...)` rather than `fmt.Errorf` or `errors.New`; plain stdlib errors are acceptable only in leaf utility packages with no context available.
+  - **FLEETMDM-002-2**: every error returned from a called function must be wrapped at the call boundary, e.g. `fmt.Errorf("<short lowercase context>: %w", err)` — never a bare `return err`.
+  - **FLEETMDM-004**: server-side logging must use `log/slog` via `InfoContext`/`ErrorContext`/`DebugContext` with structured key-value pairs (never interpolated into the message string), and the logger should be threaded through function signatures, not accessed globally.
+  - **FLEETMDM-006-2**: in cron/schedule code (`cmd/fleet/cron.go` and sibling files), non-fatal errors go through the local `errHandler(ctx, logger, msg, err)` helper; fatal errors are returned directly with `fmt.Errorf` wrapping. Never `log.Fatal`, `panic`, or bare `fmt.Println` for error reporting in a cron job.
+  - **FLEETMDM-007-2**: each distinct phase of a long-running cron function should open its own OpenTelemetry span (`tracer.Start(ctx, "<subsystem>.<phase>")`, `defer span.End()`), record errors on the span with `span.RecordError(err)`, and log phase timing.
+- `.golangci.yml` carries a long list of path-scoped `gosec` exclusions for legacy files (for example `cmd/osquery-perf/agent.go`, `orbit/pkg/update/update.go`, `server/mail/mail.go`) — new code should not rely on these exclusions; they exist for pre-existing files only.
+- Generated code is excluded from formatting checks (`server/fleet/agent_options_generated.go`).
+- `errcheck` has an explicit allow-list of close/flush/logging calls whose errors may be ignored (see the `exclude-functions` block in `.golangci.yml`); anything not on that list must have its error checked.
 
-- Run `goimports` (not `gofmt`) to format and manage imports
-- Keep functions small and focused on a single responsibility
-- Use meaningful variable names — avoid abbreviations except for well-known ones (`ctx`, `err`, `ds`, `svc`)
-- Return errors rather than panicking in library code
-- Add comments to all exported functions and types
+### JavaScript / TypeScript (frontend)
 
-```go
-// CORRECT — exported function has a doc comment
-// CreateHost creates a new host record and returns it.
-func (svc *Service) CreateHost(ctx context.Context, req fleet.CreateHostRequest) (*fleet.Host, error) {
-    // implementation
-}
+- The root `.eslintrc.js` extends `airbnb`, `plugin:jest/recommended`, `plugin:react-hooks/recommended`, `plugin:@typescript-eslint/recommended`, `plugin:prettier/recommended`, and `plugin:storybook/recommended`, parsed with `@typescript-eslint/parser`.
+- Formatting is delegated to Prettier (`.prettierrc.json` at the root, currently using Prettier's defaults) via `eslint-plugin-prettier`.
+- Notable project-specific rule overrides in `.eslintrc.js`: `@typescript-eslint/no-shadow` replaces the base `no-shadow`; `@typescript-eslint/no-use-before-define` replaces the base rule; `camelcase` is off; `react/jsx-filename-extension` is a warning limited to `.jsx`/`.tsx`; `import/no-unresolved` is case-insensitive via the webpack resolver configured in `webpack.config.js`.
+- Run `npm run lint` (`eslint frontend --ext .js,.jsx,.ts,.tsx`) and `npm run prettier:check` before opening a pull request that touches `frontend/`.
+- TypeScript compiles against `tsconfig.json`, targeting ES2019 with `"jsx": "react"` and a `node-sql-parser` path alias pointed at the vendored `@sgress454/node-sql-parser` fork.
 
-// WRONG — no doc comment on exported function
-func (svc *Service) DeleteHost(ctx context.Context, id uint) error {
-    // implementation
-}
-```
+### Sails sub-applications (`website/`, `ee/fleet-agent-downloader/`, `ee/vulnerability-dashboard/`)
 
-**Import grouping** (enforced by `goimports`):
+These Sails apps each carry their own `.eslintrc` (and an `assets/.eslintrc` / `views/.eslintrc` override inside `website/`) with a stricter, non-airbnb rule set: 2-space indentation, single quotes, mandatory semicolons, `eqeqeq`, and `no-undef` against an explicit `globals` list of Sails models. If you touch one of these apps, lint with its own config, not the root one — the globals and quote/semicolon rules differ intentionally between backend Sails code and browser-facing `assets/` code.
 
-```go
-import (
-    // 1. Standard library
-    "context"
-    "fmt"
+### Android (`android/`)
 
-    // 2. Third-party packages
-    "github.com/jmoiron/sqlx"
-    "github.com/stretchr/testify/require"
+Kotlin code is formatted with Spotless + ktlint (see the `spotless` block in `android/app/build.gradle.kts`) and linted with Detekt (`android/app/detekt.yml`, run via `./gradlew check` in CI, not in local builds by default). `android/.editorconfig` sets 4-space indentation, a 140-character line length, Android Studio's `ktlint_code_style`, and disables the function-naming/property-naming ktlint rules that would otherwise flag `@Composable` function names and uppercase `TAG` constants.
 
-    // 3. Internal packages
-    "github.com/fleetdm/fleet/v4/server/fleet"
-    "github.com/fleetdm/fleet/v4/server/authz"
-)
-```
+### General formatting
 
-### TypeScript / React Style
+- `.editorconfig` files (root-level ones live under `website/`, `ee/fleet-agent-downloader/`, `ee/vulnerability-dashboard/`, and `android/`) set LF line endings, UTF-8, and trailing-newline/trailing-whitespace trimming — configure your editor to respect them.
+- `.pre-commit-config.yaml` wires `gitleaks` (secret scanning), `golangci-lint`, `shellcheck`, `cpplint`, `eslint`, `pylint`, `RuboCop`, and `php-lint-all`, plus `end-of-file-fixer`/`trailing-whitespace` from `pre-commit-hooks`. Installing `pre-commit` locally catches most style and secret issues before they reach CI.
 
-Follow the Airbnb style guide as configured in `.eslintrc.js`. Key conventions:
+## Branch Naming and PR Process
 
-- Use functional components with hooks — no class components
-- Use TypeScript interfaces for all props and API response types
-- Keep components focused — extract sub-components when a component grows large
-- Co-locate styles, tests, and stories with the component file
+### Branches
 
-```typescript
-// CORRECT — typed props interface
-interface MyComponentProps {
-  title: string;
-  onSubmit: () => void;
-  isLoading?: boolean;
-}
+There is no single enforced branch-naming scheme documented in this repository, but the workflows reveal the conventions already in use — follow them for consistency:
 
-const MyComponent = ({
-  title,
-  onSubmit,
-  isLoading = false,
-}: MyComponentProps): JSX.Element => {
-  // implementation
-};
+- Automated upstream sync uses `sync/upstream-main` (see `.github/workflows/sync-upstream.yml`).
+- The documentation pipeline uses a `code-documentation/` branch prefix for its own generated pull requests — do not hand-author branches under this prefix.
+- Branches whose head repository is a fork (not `flamingo-stack/fleetmdm` itself) are excluded from several automated workflows (code graph, code review), so contributions from forks should still target `main` through a normal pull request from your fork.
 
-export default MyComponent;
-```
+A descriptive, slash-namespaced branch name that states the area and intent (for example, a fix under the MDM stack, or a change to the vulnerability pipeline) is the most useful convention given the size of this codebase (`cmd/`, `server/`, `ee/`, `orbit/`, `frontend/`, `android/`).
 
-- Use `react-query` for all server-state data fetching — no manual `useEffect` + `fetch`
-- Use the shared `CustomLink` component for internal links (handles team context)
-- Run `npx prettier --write` before committing
+### Opening a Pull Request
 
-### YAML / Config Files
+1. Fork or branch from `main` and make your change.
+2. Keep upstream-originated files wrapped in `OPENFRAME(...)` sentinels as described above; net-new OpenFrame-only code does not need them.
+3. Run the relevant local checks before pushing (see Review Checklist below) — Go lint/tests, frontend lint/tests, or Helm lint, depending on what you touched.
+4. Push and open a pull request against `main` at `https://github.com/flamingo-stack/fleetmdm/pulls`.
+5. CI runs automatically:
+   - `.github/workflows/test.yml` (**Fleet Test**) detects which parts of the tree changed via `.github/workflows/changes.yaml` and conditionally runs `test_client` (Go tests + cross-compiles `orbit` for macOS/Windows), `test` (server-side Go tests, a GoReleaser snapshot build, and a Trivy image scan), and `test_helm` (`helm template fleet charts/fleet`). The `all-checks` job aggregates these and fails the pull request if any of them fail or are cancelled.
+   - `.github/workflows/flamingo-code-review.yml` (**Flamingo Code Review**) provides an AI-assisted review. On `opened`/`ready_for_review`/`reopened` it posts an *invitation* comment rather than reviewing automatically; a maintainer (or you, if you have write access) starts the first pass by checking its checkbox, commenting `@flamingo-review`, or applying the `flamingo-review` label. Commenting `@flamingo-review full` re-reviews the whole cumulative diff instead of only the incremental delta since the last reviewed commit.
+6. Address review feedback by pushing additional commits to the same branch; CODEOWNERS-required reviewers (see below) are requested automatically.
+7. Once `all-checks` is green and required reviewers have approved, the PR can be merged. A push to `main` triggers `.github/workflows/release.yml`, which builds and publishes the `fleet` binary image and the `charts/fleet` Helm chart — so changes to `server/`, `cmd/`, `ee/`, `tools/`, the root `Dockerfile`, or `.goreleaser.yml` ship automatically on merge.
 
-- Use 2-space indentation
-- Add comments explaining non-obvious configuration values
-- Never store default credentials or secrets in config files committed to the repo
+### Required Reviewers (CODEOWNERS)
 
----
+The root `CODEOWNERS` file and `.github/CODEOWNERS` define required reviewers by path, on a last-match-wins basis. Notable entries:
 
-## Branch Naming
+| Path | Required reviewer(s) |
+|---|---|
+| `*.go`, `go.mod`, `go.sum`, `/cmd/`, `/server/`, `/ee/server/`, `/orbit/` | `@fleetdm/go` |
+| `/frontend/` | `@fleetdm/frontend` |
+| `/infrastructure/`, `/charts/`, `/terraform/` | `@rfairburn @ksatter @georgekarrv @BCTBB @ddribeiro` |
+| `/.github/workflows/` | `@georgekarrv @sharon-fdm @lukeheath @lucasmrod @getvictor` |
+| `/.github/CODEOWNERS` | `@flamingo-stack/devops-engineers` |
+| `/docs/Contributing/architecture/mdm`, `/docs/Contributing/product-groups/mdm` | `@georgekarrv @JordanMontgomery` |
+| `/docs/Contributing/architecture/orchestration` | `@sharon-fdm @sgress454` |
+| `/docs/Contributing/architecture/software` | `@georgekarrv @cdcme` |
+| `/docs/Contributing/architecture/security-compliance` | `@sharon-fdm @getvictor @mostlikelee` |
 
-Use the following prefixes for branch names:
-
-| Prefix | Use Case | Example |
-|---|---|---|
-| `feat/` | New features | `feat/android-mdm-profiles` |
-| `fix/` | Bug fixes | `fix/policy-host-count-off-by-one` |
-| `chore/` | Maintenance, dependencies, refactoring | `chore/upgrade-react-18-3` |
-| `docs/` | Documentation changes | `docs/add-openframe-auth-guide` |
-| `test/` | Test additions or improvements | `test/add-integration-tests-scim` |
-| `openframe/` | OpenFrame-specific integration work | `openframe/tenant-isolation-fix` |
-
-**Rules:**
-
-- Use lowercase and hyphens — no underscores or spaces
-- Keep names concise but descriptive (3–6 words)
-- Branch from `main` for all new work
-
-```bash
-# Good branch names
-git checkout -b feat/vulnerability-dashboard-filtering
-git checkout -b fix/enroll-secret-unicode-support
-git checkout -b chore/update-webpack-5-config
-
-# Bad branch names
-git checkout -b my_fix        # underscores
-git checkout -b FEATURE       # uppercase
-git checkout -b fix           # too vague
-```
-
----
+If your change touches one of these paths, expect GitHub to request the matching reviewer(s) automatically — do not bypass this by routing the change through an unrelated path.
 
 ## Commit Message Format
 
-Use the [Conventional Commits](https://www.conventionalcommits.org/) format:
+No commit-template or commit-lint tooling is enforced in this repository's CI. Write commits that:
 
-```text
-<type>(<scope>): <short description>
+- Use a short, present-tense summary line describing the change (for example, "fix MDM profile reconciliation retry loop", not "fixed bug").
+- Reference the relevant subsystem when it helps reviewers scope the diff (`server/mdm/apple`, `orbit`, `frontend`, `ee/maintained-apps`, etc.).
+- Explain *why* in the body for anything non-obvious — particularly for `OPENFRAME(...)`-wrapped changes, where the sentinel's own `<why>` clause should be echoed or expanded on in the commit body so a future upstream-sync author understands the deviation from upstream Fleet.
+- Are scoped to one logical change; prefer several focused commits over one sprawling commit when a change spans both a fork-only file and an upstream-originated file.
+- Avoid committing secrets — `gitleaks` runs as a pre-commit hook (`.pre-commit-config.yaml`) and will also be caught by CI if bypassed locally.
 
-<optional body>
+Squashing is a repository/maintainer decision at merge time; keep individual commits reviewable regardless of the final merge strategy.
 
-<optional footer>
-```
+## Review Checklist
 
-**Types:**
+Before requesting review, verify the following. These map directly to what CI and the active review rules check:
 
-| Type | Use For |
-|---|---|
-| `feat` | New feature |
-| `fix` | Bug fix |
-| `docs` | Documentation changes |
-| `test` | Adding or updating tests |
-| `chore` | Maintenance (deps, build, tooling) |
-| `refactor` | Code restructuring with no behavior change |
-| `perf` | Performance improvements |
-| `ci` | CI/CD pipeline changes |
+### All changes
 
-**Examples:**
+- [ ] Every edit to an upstream-originated file is wrapped in `// >>> OPENFRAME(<slug>): <why>` / `// <<< OPENFRAME(<slug>)` sentinels (`FLEETMDM-001`). Net-new fork-only files under `server/service/openframe/` or similar are exempt.
+- [ ] No secrets, tokens, or credentials are committed (checked by `gitleaks` in `.pre-commit-config.yaml` and again in CI).
+- [ ] The change is scoped to the area it claims to touch; unrelated formatting churn is avoided so CODEOWNERS routing and diff review stay meaningful.
 
-```text
-feat(mdm): add Android Enterprise profile reconciliation
+### Go changes (`cmd/`, `server/`, `ee/`, `orbit/`, `client/`, `tools/`)
 
-Adds a background cron job that reconciles Android ONC profiles
-against enrolled devices, removing stale profiles and applying
-new ones within 5 minutes.
+- [ ] `golangci-lint` passes locally against `.golangci.yml` (gofmt, govet, errcheck, staticcheck, revive, gosec, gocritic, unused, ineffassign, unconvert, rowserrcheck, sqlclosecheck, nilnesserr, depguard).
+- [ ] No new import of `github.com/pkg/errors`, `github.com/valyala/fastjson`, or `github.com/valyala/fasttemplate` (`depguard`).
+- [ ] No bare `print`/`println`, and no package-level `slog.Debug/Info/Warn/Error` calls (`forbidigo`) — use a `*slog.Logger` instance with `*Context` methods.
+- [ ] Inside `cmd/`, `server/`, `ee/server/`: new errors use `ctxerr.New`/`ctxerr.Wrap`, not `fmt.Errorf`/`errors.New` (`FLEETMDM-002`), except in context-less leaf utility packages.
+- [ ] Every error returned across a call boundary is wrapped with a short lowercase context string via `%w` (`FLEETMDM-002-2`) — no bare `return err`.
+- [ ] Server-side logging uses `log/slog` with `InfoContext`/`ErrorContext`/`DebugContext` and structured key-value pairs, not string interpolation (`FLEETMDM-004`).
+- [ ] New cron/schedule jobs route non-fatal errors through `errHandler(ctx, logger, msg, err)` and fatal errors through wrapped `fmt.Errorf` returns — no `log.Fatal`, `panic`, or bare `fmt.Println` (`FLEETMDM-006-2`).
+- [ ] Multi-phase cron jobs wrap each phase in its own OpenTelemetry span and record phase timing and errors (`FLEETMDM-007-2`).
+- [ ] `go test -race ./orbit/...` (client) and the server-focused Go tests referenced by `.github/workflows/test.yml` (for example `go test -race ./server/config ./server/service ./cmd/fleet -run 'Test(OpenframeConfig|OpenframeOsquerySchemaRoute)'`) pass locally for the packages you touched.
+- [ ] A `goreleaser release --snapshot --clean --skip=publish` build succeeds if you changed anything under `cmd/`, `server/`, `ee/`, `pkg/`, `tools/`, the root `Dockerfile`, or `.goreleaser.yml` — this mirrors the `test` job in `.github/workflows/test.yml`.
 
-Related: OpenMSP Slack #android-mdm thread
-```
+### Frontend changes (`frontend/`)
 
-```text
-fix(vulnerabilities): correct CVSS score sorting for NVD results
+- [ ] `npm run lint` (`eslint frontend --ext .js,.jsx,.ts,.tsx`) passes.
+- [ ] `npm run prettier:check` passes.
+- [ ] `npm run test` / `npm run test:ci` (Jest, configured via `./frontend/test/jest.config.js`) passes for affected components.
+- [ ] TypeScript compiles cleanly against `tsconfig.json`.
+- [ ] New Storybook stories, if applicable, build via `npm run build-storybook`.
 
-The NVD vulnerability list was sorting by string comparison instead
-of numeric comparison, causing CVSS 9.9 to sort before CVSS 10.0.
-```
+### Sails app changes (`website/`, `ee/fleet-agent-downloader/`, `ee/vulnerability-dashboard/`)
 
-```text
-chore(deps): upgrade react-query from 3.38 to 3.39.3
-```
+- [ ] Linted against that app's own `.eslintrc` (and `assets/.eslintrc`/`views/.eslintrc` where applicable), not the root config — quote style, semicolons, and the Sails model `globals` list differ per app.
 
-**Rules:**
+### Infrastructure / Helm changes (`charts/`, `infrastructure/`, `terraform/`)
 
-- Subject line ≤ 72 characters
-- Use imperative mood: "add feature" not "added feature"
-- Reference relevant Slack thread or PR context in the body
-- Separate subject from body with a blank line
+- [ ] `helm template fleet charts/fleet` succeeds (the same check `test_helm` runs in `.github/workflows/test.yml`).
+- [ ] Chart dependency and image pins in `charts/fleet/Chart.yaml` / `charts/fleet/values.yaml` are deliberate version bumps, not accidental — these feed the published OCI chart (`oci://ghcr.io/flamingo-stack/fleetmdm/helm-charts/fleet`) and image (`ghcr.io/flamingo-stack/fleetmdm/fleet`) on every merge to `main`.
 
----
+### Android changes (`android/`)
 
-## Pull Request Process
+- [ ] Spotless/ktlint formatting is applied (`spotless` block in `android/app/build.gradle.kts`).
+- [ ] Detekt findings are addressed per `android/app/detekt.yml` if running `./gradlew check`.
 
-### Before Opening a PR
+### Before merge
 
-1. **Sync your branch** with `main`:
-   ```bash
-   git fetch origin
-   git rebase origin/main
-   ```
-
-2. **Run all tests** and ensure they pass:
-   ```bash
-   go test ./...
-   npm test
-   ```
-
-3. **Run linters**:
-   ```bash
-   staticcheck ./...
-   npx eslint frontend/ --max-warnings=0
-   ```
-
-4. **Build the frontend** to catch TypeScript errors:
-   ```bash
-   npm run build
-   ```
-
-### PR Title
-
-Follow the same Conventional Commits format as commit messages:
-
-```text
-feat(policies): add label-scoped policy targets
-fix(frontend): correct team dropdown ordering on hosts page
-docs(contributing): add branch naming guidelines
-```
-
-### PR Description Template
-
-```markdown
-## Summary
-
-Brief description of what this PR changes and why.
-
-## Changes
-
-- List key changes made
-- Include any important implementation notes
-
-## Testing
-
-Describe how you tested this:
-- Unit tests added: yes/no
-- Integration tests: yes/no
-- Manual testing steps performed
-
-## Screenshots (if UI change)
-
-Add before/after screenshots for UI changes.
-```
-
-### Review Process
-
-- Every PR requires at least **one approving review** from a maintainer
-- All CI checks must pass before merge
-- Address review comments or explain why you disagree
-- Squash merge is preferred to keep `main` history clean
-
-### Review Checklist
-
-Reviewers verify:
-
-- [ ] Code follows style conventions
-- [ ] New features have adequate test coverage
-- [ ] No secrets or credentials in the code
-- [ ] Database migrations are reversible and non-destructive
-- [ ] API changes are backwards compatible or clearly documented
-- [ ] Authorization checks are present on new endpoints
-- [ ] UI changes are accessible (semantic HTML, ARIA attributes)
-- [ ] Performance impact considered for database queries
-
----
-
-## Database Migrations
-
-All schema changes go through the goose migration system:
-
-```bash
-# Create a new migration (tables directory)
-go run ./server/goose/cmd/goose/... create "add_my_new_table" sql \
-  --dir server/datastore/mysql/migrations/tables
-```
-
-Migration rules:
-
-1. **Never modify existing migrations** — they may have already run in production
-2. **Always add a down migration** to allow rollback
-3. **Non-destructive by default** — prefer adding columns/tables over altering/dropping
-4. **Test on a fresh schema** before submitting
-
-OpenFrame-specific migrations go in `server/datastore/mysql/migrations/openframe/`.
-
----
-
-## Dependency Management
-
-### Go Dependencies
-
-```bash
-# Add a new dependency
-go get github.com/some/package@v1.2.3
-
-# Update go.mod and go.sum
-go mod tidy
-
-# Verify all dependencies
-go mod verify
-```
-
-### Frontend Dependencies
-
-```bash
-# Add a production dependency
-npm install some-package@1.2.3
-
-# Add a dev dependency
-npm install --save-dev some-package@1.2.3
-
-# Update package-lock.json
-npm install
-```
-
-Check with the team before adding new dependencies — prefer extending existing packages over adding new ones.
+- [ ] `all-checks` in `.github/workflows/test.yml` is green.
+- [ ] Required CODEOWNERS reviewers for every path you touched have approved.
+- [ ] If the change affects published artifacts (the `fleet` Go module, `fleetctl`, `fleetd-for-chrome`, the Helm chart, or the container image), confirm the change is intentional for that artifact's consumers — this repository currently shows no downstream consumers recorded in the code graph, but the graph's coverage is partial, so an empty consumer list does not prove nothing depends on it.
