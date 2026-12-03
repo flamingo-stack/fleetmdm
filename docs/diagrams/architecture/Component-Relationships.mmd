@@ -1,0 +1,34 @@
+flowchart TD
+    CMD["cmd/fleet (serve, prepare, cron)"]
+    SRV["server/service"]
+    DS["server/datastore/mysql"]
+    REDIS["server/datastore/redis + mysqlredis"]
+    MDMAPPLE["server/mdm/apple"]
+    MDMMS["server/mdm/microsoft"]
+    MDMANDROID["server/mdm/android"]
+    VULN["server/vulnerabilities"]
+    OF["server/service/openframe"]
+    CLIENT["client/ (BaseClient, DeviceClient, OrbitClient)"]
+    ORBIT["orbit/ agent"]
+    FLEETCTL["cmd/fleetctl"]
+    FRONTEND["frontend/ (React console)"]
+    CHROME["ee/fleetd-chrome"]
+    MAPPS["ee/maintained-apps"]
+
+    CMD --> SRV
+    CMD --> DS
+    CMD --> REDIS
+    CMD --> MDMAPPLE
+    CMD --> MDMMS
+    CMD --> MDMANDROID
+    CMD --> VULN
+    SRV --> DS
+    SRV --> OF
+    SRV --> MDMAPPLE
+    DS --> REDIS
+    CLIENT --> OF
+    ORBIT --> CLIENT
+    FLEETCTL --> SRV
+    FRONTEND --> SRV
+    CHROME --> SRV
+    MAPPS --> SRV

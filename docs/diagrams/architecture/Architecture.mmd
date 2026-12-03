@@ -1,0 +1,38 @@
+flowchart TD
+    subgraph Endpoints
+        WinAgent["Windows Agent (fleetd/orbit)"]
+        MacAgent["macOS Agent (fleetd/orbit)"]
+        LinuxAgent["Linux Agent (fleetd/orbit)"]
+        ChromeExt["Chrome Extension (fleetd-chrome)"]
+        iOSiPad["iOS / iPadOS (MDM)"]
+        AndroidDev["Android Enterprise"]
+    end
+
+    subgraph OpenFrame
+        GW["OpenFrame Gateway"]
+        FleetAPI["Fleet Server API (Go)"]
+        MySQL["MySQL 8.0"]
+        Redis["Redis 6+"]
+        S3["S3 / GCS"]
+        Stream["OpenFrame Stream"]
+        Kafka["Kafka"]
+        Pinot["Pinot Analytics"]
+        WebUI["React / TypeScript Web Console"]
+        ArgoCD["ArgoCD GitOps"]
+    end
+
+    WinAgent --> GW
+    MacAgent --> GW
+    LinuxAgent --> GW
+    ChromeExt --> GW
+    iOSiPad --> GW
+    AndroidDev --> GW
+    GW --> FleetAPI
+    FleetAPI --> MySQL
+    FleetAPI --> Redis
+    FleetAPI --> S3
+    FleetAPI --> Stream
+    Stream --> Kafka
+    Kafka --> Pinot
+    WebUI --> FleetAPI
+    ArgoCD --> FleetAPI
