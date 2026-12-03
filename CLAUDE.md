@@ -54,3 +54,7 @@ make openframe-verify                                       # fork-feature sanit
 ```
 
 Upstream Fleet's own conventions still apply for everything not OpenFrame-specific.
+
+<!-- flamingo-agents-import:start -->
+@AGENTS.md
+<!-- flamingo-agents-import:end -->

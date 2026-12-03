@@ -1,85 +1,60 @@
-# FleetMDM Documentation
 
-Welcome to the documentation hub for **FleetMDM** — Flamingo's integration of the open-source Fleet device management platform into the [OpenFrame](https://openframe.ai) unified MSP ecosystem.
+# Project Documentation
 
-> **Community:** All questions, bug reports, and feature requests are handled in the [OpenMSP Slack](https://www.openmsp.ai/). Join us there!
-
----
+Welcome to the documentation for **FleetMDM** — Flamingo's fork of the open-source [Fleet](https://fleetdm.com) device management platform, extended to power device management inside [OpenFrame](https://openframe.ai).
 
 ## 📚 Table of Contents
 
-- [Getting Started](#-getting-started)
-- [Development](#-development)
-- [Reference Architecture](#-reference-architecture)
-- [Architecture Diagrams](#-architecture-diagrams)
-- [Quick Links](#-quick-links)
+### Getting Started
+
+- [First Steps](./getting-started/first-steps.md) - This guide walks you through what to do right after you have FleetMDM running, using the paths and commands that exist in this repository.
+- [Quick Start](./getting-started/quick-start.md) - This guide gets a local FleetMDM server running and your first host enrolled in about 5 minutes, using Docker Compose for the backing services and the `make` tasks.
+- [Prerequisites](./getting-started/prerequisites.md) - This page lists what you need installed, configured, and accessible before working with FleetMDM.
+- [Introduction](./getting-started/introduction.md) - FleetMDM is Flamingo's fork of the open-source Fleet device management platform, extended to power device management inside OpenFrame.
+
+#### How-To Guides
+
+- [How to Deploy Fleet on Kubernetes](./getting-started/how-to/deploy-fleet-on-kubernetes.md) - Walks a platform operator or DevOps engineer through deploying Fleet onto an existing Kubernetes cluster using the published Helm chart and its sub-charts.
+- [How to Deploy Fleet with Docker Compose](./getting-started/how-to/deploy-fleet-with-docker-compose.md) - Covers bringing Fleet up locally using Docker Compose.
+- [How to Deploy Software Packages to Hosts](./getting-started/how-to/deploy-software-packages-to-hosts.md) - Explains how to package and push software out to enrolled hosts.
+- [How to Enroll Hosts into Fleet](./getting-started/how-to/enroll-hosts-into-fleet.md) - Covers connecting agents/hosts to a running Fleet server.
+- [How to Manage Fleet Configuration with GitOps](./getting-started/how-to/manage-fleet-configuration-with-gitops.md) - Shows an administrator how to define Fleet's settings, teams, policies, queries, scripts and software as YAML files in a Git repository and push them to the server.
+
+### Development
+
+- [Development Overview](./development/README.md) - This is the entry point for everything you need to build, test, and contribute to FleetMDM, including how to start the full API server (datastore, Redis, MDM stacks, OTEL, cron schedules).
+- [Architecture Overview](./development/architecture/README.md) - FleetMDM (`flamingo-stack/fleetmdm`) is Flamingo's fork of the open-source Fleet device management platform, extended for the OpenFrame use case.
+- [Contributing Guidelines](./development/contributing/guidelines.md) - FleetMDM (`flamingo-stack/fleetmdm`) is Flamingo's fork of the open-source Fleet device management platform, extended for the OpenFrame use case.
+- [Security](./development/security/README.md) - This document describes the security model, patterns, and review guidelines that apply to the FleetMDM repository.
+- [Environment Setup](./development/setup/environment.md) - This guide covers setting up a local development environment for FleetMDM, including how to lint frontend TS/JS.
+- [Local Development](./development/setup/local-development.md) - This guide covers cloning FleetMDM, bringing up its local dependencies, running the server and frontend, enabling hot reload, and attaching a debugger.
+- [Testing](./development/testing/README.md) - Covers how Flamingo's FleetMDM repository bundles a Go backend, a React/TypeScript console, a Chrome-extension agent, an Android client, and a handful of CI-run tool modules, and how each is tested.
+
+### Reference
+
+**Reference docs are in ./reference/architecture/**
+
+- [Ecosystem: FleetMDM](./reference/architecture/ecosystem.md) - FleetMDM is a **service** (bash, go, javascript, python, tsx, typescript), with its published artifacts, dependencies and delivery chain.
+- [fleetmdm Module Documentation](./reference/architecture/overview.md) - FleetMDM is Flamingo's fork of the open-source Fleet device management platform, extended for the OpenFrame unified platform.
+
+### Diagrams
+
+Visual documentation - View Mermaid diagrams in: `./diagrams/architecture/`
+
+- [Diagrams Overview](./diagrams/architecture/README.md) - Introduction to the available architecture diagrams.
+- `./diagrams/architecture/Agent-Enrollment-And-Inventory-Sequence.mmd` - Sequence diagram of agent enrollment and inventory collection.
+- `./diagrams/architecture/Architecture.mmd` - High-level architecture diagram of FleetMDM.
+- `./diagrams/architecture/Component-Relationships.mmd` - Diagram of relationships between FleetMDM components.
+
+### Other Documentation
+
+Documentation coming soon.
+
+## 📖 Quick Links
+
+- [Project README](../README.md) - Main project README
+- [Contributing](../CONTRIBUTING.md) - How to contribute
+- [License](../LICENSE.md) - License information
 
 ---
-
-## 🚀 Getting Started
-
-New to FleetMDM? Start here.
-
-| Guide | Description |
-|---|---|
-| [Introduction](./getting-started/introduction.md) | What FleetMDM is, key features, and target audience |
-| [Prerequisites](./getting-started/prerequisites.md) | Required tools, versions, and system requirements |
-| [Quick Start](./getting-started/quick-start.md) | Get Fleet running locally in under 10 minutes |
-| [First Steps](./getting-started/first-steps.md) | Explore the dashboard, create policies, run live queries, and set up GitOps |
-
----
-
-## 🛠 Development
-
-Resources for contributors and developers extending FleetMDM.
-
-| Guide | Description |
-|---|---|
-| [Development Overview](./development/README.md) | Technology stack, repository layout, and quick navigation |
-| [Environment Setup](./development/setup/environment.md) | IDE recommendations, editor extensions, and tooling configuration |
-| [Local Development](./development/setup/local-development.md) | Clone, build, run with hot reload, and debug locally |
-| [Architecture Overview](./development/architecture/README.md) | High-level design, component map, and data flow diagrams |
-| [Security Guidelines](./development/security/README.md) | Auth patterns, secrets management, input validation, and security testing |
-| [Testing](./development/testing/README.md) | Test structure, running tests, writing new tests, and coverage guidelines |
-| [Contributing Guidelines](./development/contributing/guidelines.md) | Code style, branch naming, commit format, and PR process |
-
----
-
-## 📖 Reference Architecture
-
-| Document | Description |
-|---|---|
-| [Architecture Overview](./reference/architecture/overview.md) | Comprehensive reference: components, data flows, dependencies, CLI commands, and key files |
-
----
-
-## 🗺 Architecture Diagrams
-
-Visual documentation of system architecture and data flows. Diagrams are authored in [Mermaid](https://mermaid.js.org/) format.
-
-| Diagram | Description |
-|---|---|
-| [High-Level System Architecture](./diagrams/architecture/high-level-system-architecture.mmd) | Full system view: agents, OpenFrame Gateway, Fleet API, storage, and streaming |
-| [Component Relationships](./diagrams/architecture/component-relationships.mmd) | Internal component wiring: CMD → ServerCore → DataLayer → MDM → Frontend |
-| [Agent Enrollment and Inventory Collection](./diagrams/architecture/agent-enrollment-and-inventory-collection.mmd) | Sequence diagram: agent enrollment, config polling, and result writing |
-| [Policy and Compliance Flow](./diagrams/architecture/policy-and-compliance-flow.mmd) | Sequence diagram: policy creation, evaluation, and dashboard reporting |
-
----
-
-## 🔗 Quick Links
-
-| Resource | Link |
-|---|---|
-| Project README | [../README.md](../README.md) |
-| Contributing Guide | [../CONTRIBUTING.md](../CONTRIBUTING.md) |
-| Repository | [github.com/flamingo-stack/fleetmdm](https://github.com/flamingo-stack/fleetmdm) |
-| Flamingo Platform | [flamingo.run](https://flamingo.run) |
-| OpenFrame | [openframe.ai](https://openframe.ai) |
-| Community Slack | [openmsp.ai](https://www.openmsp.ai/) |
-| Fleet Official Docs | [fleetdm.com/docs](https://fleetdm.com/docs) |
-| osquery Tables Reference | [osquery.io/schema](https://osquery.io/schema) |
-| Security Contact | security@flamingo.run |
-
----
-
-*Documentation generated by [🦩 Flamingo AI Technical Writer](https://flamingo.run)*
+*Documentation generated by [🦩 flamingo Code Documentation](https://flamingo.run)*

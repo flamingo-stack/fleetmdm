@@ -1,3 +1,4 @@
+
 <div align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://shdrojejslhgnojzkzak.supabase.co/storage/v1/object/public/public/doc-orchestrator/logos/1771371901777-lc3cse-logo-openframe-full-dark-bg.png">
@@ -12,26 +13,39 @@
 
 # FleetMDM
 
-**FleetMDM** is Flamingo's integration of the open-source [Fleet](https://fleetdm.com) device management platform into the [OpenFrame](https://openframe.ai) unified MSP ecosystem. It provides cross-platform device management for Windows, macOS, Linux, ChromeOS, iOS/iPadOS, and Android — powered by osquery agents, MDM protocols, and AI-driven automation from Flamingo.
+FleetMDM is Flamingo's fork of the open-source [Fleet](https://fleetdm.com) device management platform, extended for the [OpenFrame](https://openframe.ai) unified MSP ecosystem. It provides cross-platform device management — Windows, macOS, Linux, ChromeOS, iOS/iPadOS, and Android — backed by osquery agents and native MDM protocols, enriched with OpenFrame multitenancy, Kafka → Pinot streaming analytics, and Flamingo AI capabilities.
 
-This repository (`flamingo-stack/fleetmdm`) is the Flamingo fork of Fleet, extending it with OpenFrame multitenancy, streaming analytics (Kafka → Pinot), and Flamingo AI capabilities.
+The repository is both a Go backend service (API server, cron scheduler, MDM orchestration) and a React/TypeScript web console, distributed as a single `fleet` binary plus the `fleetctl` CLI and a Chrome-extension agent.
 
----
+[Flamingo](https://flamingo.run) builds an AI-powered MSP platform that replaces expensive proprietary tooling with open-source alternatives enhanced by intelligent automation (Mingo AI for technicians, Fae for clients). [OpenFrame](https://www.flamingo.run/openframe) is the layer that unifies tools like FleetMDM into a single AI-driven interface, automating IT support operations end to end.
 
 ## Features
 
-- **Cross-platform MDM** — Manage macOS, iOS/iPadOS, Windows, Linux, Android, and ChromeOS from a single console
-- **osquery-powered inventory** — Real-time SQL queries against device hardware, software, users, and processes
-- **Policy automation** — Define compliance policies; automatically install software or run scripts on failure
-- **Vulnerability management** — Continuous CVE scanning via NVD, OVAL, MSRC, and OSV with CVSS scoring and exploit probability
-- **Software management** — Install, update, and uninstall packages at scale; Fleet-maintained app catalog (Homebrew, WinGet)
-- **GitOps support** — Manage all Fleet configuration as code with `fleetctl gitops`
-- **Self-service portal** — End users can install approved software without opening IT tickets
-- **OpenFrame streaming** — Publish inventory and compliance events to Kafka → Cassandra → Pinot Analytics
-- **SCIM provisioning** — Sync users and groups from your IdP automatically
-- **OpenTelemetry observability** — Distributed tracing, metrics, and logs via SigNoz/OTLP
+- **Cross-platform device management** — Windows, macOS, Linux, ChromeOS, iOS/iPadOS, and Android, inventoried through osquery-based agents and managed through native MDM protocols (Apple MDM/DEP/SCEP, Microsoft MDM/WSTEP, Android Enterprise).
+- **Unified API and CLI** — a single `fleet` server binary exposes a REST API consumed by the web console, agents, and the `fleetctl` command-line tool, which also supports GitOps-style configuration (`fleetctl apply`, `fleetctl gitops`).
+- **Live querying and policies** — run ad hoc or scheduled osquery queries across hosts (`fleetctl query`), and define policies that continuously check compliance.
+- **Software deployment** — build and distribute enrollment and software installer packages (`fleetctl package`), including a maintained-apps catalog ingested from Homebrew and WinGet.
+- **Vulnerability management** — CVE/CPE/MSRC/OSV/OVAL scanning pipelines keep software inventory matched against known vulnerabilities.
+- **OpenFrame multitenancy** — a dedicated authorization manager, KMS-wrapped server private keys, and per-tenant Windows WSTEP certificate pairs let one deployment safely serve many MSP tenants.
+- **Streaming analytics** — inventory and compliance events stream toward Kafka and Pinot for OpenFrame-wide analytics and reporting.
+- **Observability built in** — OpenTelemetry tracing, metrics, and logs ready to export to a SigNoz backend.
 
----
+## Technology Stack
+
+| Area | Technology |
+|---|---|
+| Backend API server, cron, MDM orchestration | Go (`cmd/fleet/`) |
+| Web console | React 18 / TypeScript (`frontend/`) |
+| Device agent | Go (`orbit/`, `fleetd`) |
+| CLI | Go (`cmd/fleetctl/`, `ee/fleetctl/`) |
+| Browser-based agent | TypeScript, Chrome extension (`ee/fleetd-chrome/`), published as `fleetd-for-chrome` |
+| Primary datastore | MySQL 8.0 |
+| Caching / live-query pub-sub | Redis 6+ |
+| Object storage | S3 / GCS-compatible storage |
+| Streaming analytics | Kafka → Pinot |
+| Deployment | Docker Compose and a Helm chart (`charts/fleet`) |
+
+According to the organization's code graph, FleetMDM is registered as a **service** and currently has no recorded upstream dependencies or downstream consumers in the indexed graph. Coverage is marked **partial**, so this absence does not prove nothing else in the organization depends on FleetMDM — it means no fresh snapshot currently records such an edge. What FleetMDM does publish is a set of Go modules (`github.com/fleetdm/fleet/v4` and several CI/tooling submodules) and npm packages (`fleetctl`, `fleetd-for-chrome`, `fleet-slackbot`), plus a Helm chart and container image produced by its own release pipeline.
 
 ## Architecture
 
@@ -49,26 +63,21 @@ flowchart TD
     subgraph OpenFrame
         GW["OpenFrame Gateway"]
         FleetAPI["Fleet Server API (Go)"]
-        subgraph Storage
-            MySQL["MySQL 8.0 (inventory, policy, jobs)"]
-            Redis["Redis 6+ (cache, live query, pub/sub)"]
-            S3["S3 / GCS (software installers, carves)"]
-        end
-        subgraph Streaming
-            Stream["OpenFrame Stream"]
-            Kafka["Kafka"]
-            Pinot["Pinot Analytics"]
-        end
-        WebUI["React 18 / TypeScript Web Console"]
-        ArgoCD["ArgoCD GitOps"]
+        MySQL["MySQL 8.0"]
+        Redis["Redis 6+"]
+        S3["S3 / GCS"]
+        Stream["OpenFrame Stream"]
+        Kafka["Kafka"]
+        Pinot["Pinot Analytics"]
+        WebUI["React / TypeScript Web Console"]
     end
 
-    WinAgent -- "enroll / inventory / policy" --> GW
-    MacAgent -- "enroll / inventory / policy" --> GW
-    LinuxAgent -- "enroll / inventory / policy" --> GW
-    ChromeExt -- "inventory" --> GW
-    iOSiPad -- "APNs / DEP" --> GW
-    AndroidDev -- "Android Enterprise API" --> GW
+    WinAgent --> GW
+    MacAgent --> GW
+    LinuxAgent --> GW
+    ChromeExt --> GW
+    iOSiPad --> GW
+    AndroidDev --> GW
     GW --> FleetAPI
     FleetAPI --> MySQL
     FleetAPI --> Redis
@@ -77,134 +86,83 @@ flowchart TD
     Stream --> Kafka
     Kafka --> Pinot
     WebUI --> FleetAPI
-    ArgoCD --> FleetAPI
 ```
 
----
-
-## Technology Stack
-
-| Layer | Technology |
-|---|---|
-| Backend server | Go 1.22+, Cobra, go-kit, sqlx, NanoMDM |
-| Frontend | React 18, TypeScript 6, Webpack 5, react-query |
-| Primary database | MySQL 8.0 |
-| Caching / pub-sub | Redis 6+ |
-| File storage | S3 / GCS |
-| Streaming analytics | Kafka, Apache Pinot |
-| Observability | OpenTelemetry, SigNoz |
-| GitOps | ArgoCD, `fleetctl gitops` |
-| Container orchestration | Docker Compose (dev), Kubernetes (prod) |
-
----
+The `cmd/fleet` server process exposes the REST API that agents, the web console, and `fleetctl` all talk to. It persists state to MySQL, coordinates live queries through Redis, stores installers in S3-compatible storage, and streams events toward Kafka/Pinot for analytics. A series of OpenFrame-specific additions — clearly delimited by `OPENFRAME(...)` sentinel comments in otherwise-upstream files — add multitenancy, a bearer-token agent auth manager, KMS-wrapped server private keys, and tenant-scoped Redis namespacing. See `./docs/reference/architecture/overview.md` for the full component map and `./docs/diagrams/architecture/README.md` for the rendered diagram set, including the component-relationship and agent-enrollment-sequence diagrams.
 
 ## Quick Start
 
-### Prerequisites
+This gets a local FleetMDM server running and your first host enrolled, using Docker Compose for backing services and the `make` targets built into this repository.
 
-- [Go](https://go.dev/dl/) 1.22+
-- [Node.js](https://nodejs.org/) 18 LTS and npm 9+
-- [Docker](https://docs.docker.com/get-docker/) 20.10+ and Docker Compose v2
-
-### 5-Minute Setup
+Minimum requirements: Go (`go.mod` pins `go 1.26.6`), Node.js `^24.10.0` and Yarn `>=1.22.21`, Docker and Docker Compose, and `make`.
 
 ```bash
 # 1. Clone the repository
 git clone https://github.com/flamingo-stack/fleetmdm.git
 cd fleetmdm
 
-# 2. Start MySQL and Redis
-docker compose up -d mysql redis
+# 2. Install JavaScript dependencies (frontend + build tooling)
+yarn install
 
-# 3. Install frontend dependencies
-npm install
+# 3. Start backing services (MySQL, Redis, mail, S3-compatible storage, etc.)
+docker compose up -d
 
-# 4. Build the web console
-npm run build
-
-# 5. Run database migrations
-go run ./cmd/fleet/... prepare db \
-  --mysql_address=localhost:3306 \
-  --mysql_database=fleet \
-  --mysql_username=fleet \
-  --mysql_password=insecure
-
-# 6. Start the Fleet server
-go run ./cmd/fleet/... serve \
-  --dev \
-  --dev_license \
-  --mysql_address=localhost:3306 \
-  --mysql_database=fleet \
-  --mysql_username=fleet \
-  --mysql_password=insecure \
-  --redis_address=localhost:6379 \
-  --server_tls=false \
-  --logging_debug
+# 4. Build and start the Fleet server (installs default dev settings on first run)
+make serve
 ```
 
-Open [http://localhost:8080](http://localhost:8080) and complete the setup wizard to create your admin account.
+`make serve` is a convenience wrapper: on its first run it executes `./build/fleet serve --server_address=localhost:8080 --dev --dev_license`, running the server in development mode with a premium license enabled, and persists that invocation for next time. `USE_IP=1` binds to your machine's IP instead of `localhost`, `SHOW=1` prints the last saved invocation without starting anything, and `RESET=1` clears it.
 
-> **Apple Silicon:** Set `FLEET_MYSQL_IMAGE=arm64v8/mysql:oracle` and `FLEET_MYSQL_PLATFORM=linux/arm64/v8` before starting Docker Compose.
+Once the server logs show it is listening, open `http://localhost:8080` in a browser and complete the initial setup form shown there to create your first admin account — refer to your environment configuration rather than any default credentials.
 
----
-
-## Core Components
-
-| Component | Location | Language | Responsibility |
-|---|---|---|---|
-| Fleet Server | `cmd/fleet/` | Go | Main API server, cron scheduling, MDM orchestration |
-| Web Console | `frontend/` | React 18 / TypeScript | Operator UI for managing devices, policies, and software |
-| `fleetd` / orbit agent | `orbit/` | Go | Device-side agent: enrollment, config polling, script execution |
-| MySQL Datastore | `server/datastore/mysql/` | Go | Primary persistence for inventory, policies, software |
-| Redis Layer | `server/datastore/redis/` | Go | Caching, live query pub/sub, host status tracking |
-| Apple MDM Stack | `server/mdm/apple/` | Go | APNs push, nanoMDM, DEP, SCEP, VPP |
-| Microsoft MDM | `server/mdm/microsoft/` | Go | Windows MDM protocol, Entra/Azure integration |
-| Android MDM | `server/mdm/android/` | Go | Android Enterprise service |
-| Vulnerability Engine | `server/vulnerabilities/` | Go | NVD/CVE/MSRC/OSV/OVAL scanning |
-| OpenFrame Integration | `server/service/openframe/` | Go | Multitenancy auth manager, token rotation |
-| `fleetctl` CLI | `cmd/fleetctl/` | Go | GitOps apply, query runner, package builder |
-| Chrome Extension | `ee/fleetd-chrome/` | TypeScript | Browser-based osquery agent for ChromeOS |
-
----
-
-## CLI Reference
+### Enroll A Host And Run A Query
 
 ```bash
-# Start the server
-fleet serve --dev --dev_license
+# Build fleetctl in a second terminal
+make fleetctl
 
-# Run database migrations
-fleet prepare db
-
-# Apply GitOps configuration
-fleetctl gitops --config fleet.yml --fleet-url http://localhost:8080
-
-# Run a live query across hosts
-fleetctl query --hosts hostname --query "SELECT * FROM os_version"
+# Point fleetctl at the server and log in
+./build/fleetctl config set --address https://localhost:8080 --tls-skip-verify
+./build/fleetctl login
 
 # Build an enrollment package
-fleetctl package --type=pkg --fleet-url=http://localhost:8080 --enroll-secret=<secret>
+./build/fleetctl package --type=pkg --fleet-url=https://localhost:8080 --enroll-secret=<secret>
+
+# Once the host shows up as Online, run a live query
+./build/fleetctl query --hosts <hostname> --query "SELECT * FROM os_version"
 ```
 
----
+Replace `<secret>` with one of the enroll secrets shown on the web console's host-enrollment page.
+
+For the full walkthrough — including Kubernetes via the published Helm chart, GitOps-driven configuration, and software deployment — see the getting-started guides linked below.
 
 ## Documentation
 
-📚 See the [Documentation](./docs/README.md) for comprehensive guides including getting started tutorials, development setup, architecture deep-dives, security guidelines, and testing instructions.
+📚 See the [Documentation](./docs/README.md) for comprehensive guides.
+
+- [Introduction](./docs/getting-started/introduction.md)
+- [Prerequisites](./docs/getting-started/prerequisites.md)
+- [Quick Start](./docs/getting-started/quick-start.md)
+- [First Steps](./docs/getting-started/first-steps.md)
+- [How to Deploy Fleet with Docker Compose](./docs/getting-started/how-to/deploy-fleet-with-docker-compose.md)
+- [How to Deploy Fleet on Kubernetes](./docs/getting-started/how-to/deploy-fleet-on-kubernetes.md)
+- [How to Enroll Hosts into Fleet](./docs/getting-started/how-to/enroll-hosts-into-fleet.md)
+- [How to Manage Fleet Configuration with GitOps](./docs/getting-started/how-to/manage-fleet-configuration-with-gitops.md)
+- [How to Deploy Software Packages to Hosts](./docs/getting-started/how-to/deploy-software-packages-to-hosts.md)
+- [Architecture Overview](./docs/reference/architecture/overview.md)
+- [Ecosystem Reference](./docs/reference/architecture/ecosystem.md)
+- [Architecture Diagrams](./docs/diagrams/architecture/README.md)
+- [Development Overview](./docs/development/README.md)
+- [Local Development Setup](./docs/development/setup/local-development.md)
+- [Environment Configuration](./docs/development/setup/environment.md)
+- [Development Architecture](./docs/development/architecture/README.md)
+- [Security](./docs/development/security/README.md)
+- [Testing](./docs/development/testing/README.md)
+- [Contributing Guidelines](./docs/development/contributing/guidelines.md)
+
+> This project does not use GitHub Issues or GitHub Discussions. Community support and discussion happen on the [OpenMSP Slack community](https://www.openmsp.ai/) ([invite link](https://join.slack.com/t/openmsp/shared_invite/zt-36bl7mx0h-3~U2nFH6nqHqoTPXMaHEHA)). Pull requests against [flamingo-stack/fleetmdm](https://github.com/flamingo-stack/fleetmdm/pulls) remain the mechanism for proposing code changes.
 
 ---
-
-## Community & Support
-
-- **Community Slack:** [openmsp.ai](https://www.openmsp.ai/) — join `#fleetmdm`
-- **Flamingo Platform:** [flamingo.run](https://flamingo.run)
-- **OpenFrame:** [openframe.ai](https://openframe.ai)
-- **Security issues:** security@flamingo.run
-- **Fleet official docs:** [fleetdm.com/docs](https://fleetdm.com/docs)
-- **osquery tables reference:** [osquery.io/schema](https://osquery.io/schema)
-
----
-
 <div align="center">
-  Built with 💛 by the <a href="https://www.flamingo.run/about"><b>Flamingo</b></a> team
+  Built with 💛 by the <a href="https://www.flamingo.run/about"><b>flamingo</b></a> team
 </div>

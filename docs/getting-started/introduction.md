@@ -1,43 +1,31 @@
-# Introduction to FleetMDM
+## What Is FleetMDM
 
-**FleetMDM** is Flamingo's integration of the open-source Fleet device management platform into the [OpenFrame](https://openframe.ai) unified MSP ecosystem. It provides cross-platform device management for Windows, macOS, Linux, ChromeOS, iOS/iPadOS, and Android devices — powered by osquery agents, MDM protocols, and AI-driven automation from Flamingo.
+FleetMDM is Flamingo's fork of the open-source [Fleet](https://fleetdm.com) device management platform, extended to power device management inside [OpenFrame](https://openframe.ai), Flamingo's unified AI-driven MSP platform. At its core, it is a cross-platform endpoint visibility and management system: a Go API server and cron scheduler, a React/TypeScript web console, and a family of lightweight agents (`fleetd`/`orbit`, the Chrome extension, Android and Apple MDM clients) that report inventory, run policies, and enforce compliance across an organization's fleet of devices.
 
-## What is FleetMDM?
+Where upstream Fleet stops, this fork continues: OpenFrame-specific extensions add multitenancy, a bearer-token agent authorization manager, KMS-wrapped server private keys, and tenant-scoped Redis namespacing, so that a single FleetMDM deployment can safely serve many MSP tenants at once. These OpenFrame-only deltas are marked throughout the codebase with `// >>> OPENFRAME(<slug>)` / `// <<< OPENFRAME(<slug>)` sentinel comments, so the fork boundary against upstream Fleet stays traceable across syncs.
 
-FleetMDM brings together:
+Flamingo (https://flamingo.run) builds an AI-powered MSP platform that replaces expensive proprietary tooling with open-source alternatives enhanced by intelligent automation (Mingo AI for technicians, Fae for clients). OpenFrame is the layer that unifies tools like FleetMDM into a single AI-driven interface, automating IT support operations end to end.
 
-- **Device inventory and telemetry** via the `fleetd` (orbit) agent and osquery
-- **Policy enforcement and compliance reporting** with live SQL queries across your fleet
-- **Software management** — install, update, and uninstall packages at scale
-- **MDM commands** for Apple (APNs/DEP), Windows (Entra/SCEP), and Android Enterprise
-- **Vulnerability scanning** against NVD, OVAL, MSRC, and OSV databases
-- **OpenFrame integration** — routing through the OpenFrame Gateway with tenant-aware auth
+## Key Features And Benefits
 
-This repository is the `flamingo-stack/fleetmdm` fork, adding OpenFrame multitenancy, streaming analytics (Kafka/Pinot), and Flamingo AI capabilities on top of the upstream Fleet codebase.
-
-## Key Features
-
-| Feature | Description |
-|---|---|
-| Cross-platform MDM | Manage macOS, iOS/iPadOS, Windows, Linux, Android, and ChromeOS from one console |
-| osquery-powered inventory | Real-time SQL queries against device hardware, software, users, and processes |
-| Policy automation | Define compliance policies; automatically install software or run scripts on failure |
-| Vulnerability management | Continuous CVE scanning with CVSS scoring and exploit probability |
-| GitOps support | Manage all Fleet configuration as code via `fleetctl gitops` |
-| Self-service portal | End users can install approved software without IT tickets |
-| OpenFrame streaming | Publish inventory and compliance events to Kafka → Cassandra → Pinot |
-| SCIM provisioning | Sync users and groups from your IdP automatically |
+- **Cross-platform device management** — Windows, macOS, Linux, ChromeOS, iOS/iPadOS, and Android, all inventoried through osquery-based agents and managed through native MDM protocols (Apple MDM/DEP/SCEP, Microsoft MDM/WSTEP, Android Enterprise).
+- **Unified API and CLI** — a single `fleet` server binary exposes a REST API consumed by the web console, agents, and the `fleetctl` command-line tool, which also supports GitOps-style configuration (`fleetctl apply`, `fleetctl gitops`).
+- **Live querying and policies** — run ad hoc or scheduled osquery queries across hosts (`fleetctl query`), and define policies that continuously check compliance.
+- **Software deployment** — build and distribute enrollment and software installer packages (`fleetctl package`), including a maintained-apps catalog ingested from Homebrew and WinGet.
+- **Vulnerability management** — CVE/CPE/MSRC/OSV/OVAL scanning pipelines (`cmd/cve`, `cmd/cpe`, `cmd/msrc`, `cmd/osv-processor`) keep software inventory matched against known vulnerabilities.
+- **OpenFrame multitenancy** — a dedicated authorization manager (`server/service/openframe/openframe_authorization_manager.go`), KMS-wrapped server private keys (`cmd/fleet/openframe_private_key_kms.go`), and per-tenant Windows WSTEP certificate pairs (`cmd/fleet/openframe_windows_wstep.go`) let one deployment serve many MSP clients safely.
+- **Streaming analytics** — inventory and compliance events can stream toward Kafka and Pinot for OpenFrame-wide analytics and reporting.
+- **Observability built in** — OpenTelemetry tracing, metrics, and logs (`cmd/fleet/otel.go`) ready to export to a SigNoz backend.
 
 ## Target Audience
 
-FleetMDM is designed for:
+FleetMDM is built for the people who run and extend OpenFrame's device management layer:
 
-- **Flamingo MSP partners** integrating device management into OpenFrame
-- **IT administrators** managing cross-platform endpoint fleets
-- **Security engineers** tracking vulnerabilities and enforcing compliance policies
-- **Developers** extending Fleet with custom osquery tables, scripts, and automations
+- **MSP technicians and IT administrators** who enroll devices, run live queries, deploy software, and enforce policies across a fleet of managed endpoints.
+- **Platform and DevOps engineers** who deploy and operate FleetMDM itself, via Docker Compose or the Helm chart published from this repository, and who wire it into MySQL, Redis, and object storage.
+- **Contributors and developers** extending the Go backend, the React/TypeScript frontend, or the agent code, including anyone working across the upstream Fleet / OpenFrame fork boundary.
 
-## Architecture at a Glance
+## Quick Overview
 
 ```mermaid
 flowchart TD
@@ -46,58 +34,63 @@ flowchart TD
         MacAgent["macOS Agent (fleetd/orbit)"]
         LinuxAgent["Linux Agent (fleetd/orbit)"]
         ChromeExt["Chrome Extension (fleetd-chrome)"]
+        iOSiPad["iOS / iPadOS (MDM)"]
+        AndroidDev["Android Enterprise"]
     end
 
     subgraph OpenFrame
         GW["OpenFrame Gateway"]
         FleetAPI["Fleet Server API (Go)"]
-        subgraph Storage
-            MySQL["MySQL (inventory, policy, jobs)"]
-            Redis["Redis (cache, live query, pub/sub)"]
-            S3["S3 (software installers, carves)"]
-        end
-        subgraph Streaming
-            Stream["OpenFrame Stream"]
-            Kafka["Kafka → Pinot Analytics"]
-        end
-        WebUI["React/TypeScript Web Console"]
+        MySQL["MySQL 8.0"]
+        Redis["Redis 6+"]
+        S3["S3 / GCS"]
+        Stream["OpenFrame Stream"]
+        Kafka["Kafka"]
+        Pinot["Pinot Analytics"]
+        WebUI["React / TypeScript Web Console"]
     end
 
-    WinAgent -- "enroll / inventory / policy" --> GW
-    MacAgent -- "enroll / inventory / policy" --> GW
-    LinuxAgent -- "enroll / inventory / policy" --> GW
-    ChromeExt -- "inventory" --> GW
+    WinAgent --> GW
+    MacAgent --> GW
+    LinuxAgent --> GW
+    ChromeExt --> GW
+    iOSiPad --> GW
+    AndroidDev --> GW
     GW --> FleetAPI
     FleetAPI --> MySQL
     FleetAPI --> Redis
     FleetAPI --> S3
     FleetAPI --> Stream
     Stream --> Kafka
+    Kafka --> Pinot
     WebUI --> FleetAPI
 ```
 
-## Core Components
+This is a condensed view of the full architecture. The `cmd/fleet` server process exposes the REST API that agents, the web console, and `fleetctl` all talk to; it persists state to MySQL, coordinates live queries through Redis, stores installers in S3-compatible storage, and streams events toward Kafka/Pinot for analytics. The deeper breakdown of components, their relationships, and the enrollment sequence lives in the architecture overview and the diagrams directory linked below.
 
-| Component | Language | Role |
-|---|---|---|
-| Fleet Server (`cmd/fleet/`) | Go | Main API server, cron scheduling, MDM orchestration |
-| Web Console (`frontend/`) | React 18 / TypeScript | Operator UI for managing devices, policies, and software |
-| `fleetd` / orbit agent | Go | Device-side agent: enrollment, config polling, script execution |
-| MySQL Datastore | Go | Primary persistence for inventory, policies, software |
-| Redis | Go | Caching, live query pub/sub, host lookup |
-| MDM stacks (`server/mdm/`) | Go | Apple (nanoMDM/SCEP), Microsoft (Entra), Android Enterprise |
-| OpenFrame Integration | Go | Multitenancy auth manager, Gateway token rotation |
-| `fleetctl` CLI | Go | GitOps apply, query runner, package builder |
+According to the organization's code graph, FleetMDM is registered as a **service** and currently has no recorded upstream dependencies or downstream consumers in the indexed graph. Coverage is marked **partial**, so this absence does not prove nothing else in the organization depends on FleetMDM — it means no fresh snapshot currently records such an edge. What FleetMDM does publish is a set of Go modules (`github.com/fleetdm/fleet/v4` and several CI/tooling submodules) and npm packages (`fleetctl`, `fleetd-for-chrome`, `fleet-slackbot`), plus a Helm chart and container image produced by its release pipeline.
 
-## Project Links
+## Where To Go Next
 
-- **Repository:** [github.com/flamingo-stack/fleetmdm](https://github.com/flamingo-stack/fleetmdm)
-- **Flamingo Platform:** [flamingo.run](https://flamingo.run)
-- **OpenFrame:** [openframe.ai](https://openframe.ai)
-- **Community Slack:** [openmsp.ai](https://www.openmsp.ai/)
+- [Prerequisites](./prerequisites.md) — what you need installed before working with this repository.
+- [Quick Start](./quick-start.md) — the fastest path to a running instance.
+- [First Steps](./first-steps.md) — what to do once it is up.
+- [Deploy Fleet with Docker Compose](./how-to/deploy-fleet-with-docker-compose.md)
+- [Deploy Fleet on Kubernetes](./how-to/deploy-fleet-on-kubernetes.md)
+- [Enroll Hosts into Fleet](./how-to/enroll-hosts-into-fleet.md)
+- [Manage Fleet Configuration with GitOps](./how-to/manage-fleet-configuration-with-gitops.md)
+- [Deploy Software Packages to Hosts](./how-to/deploy-software-packages-to-hosts.md)
+- [Development Overview](../development/README.md), including [Local Development Setup](../development/setup/local-development.md), [Environment Configuration](../development/setup/environment.md), [Architecture Docs](../development/architecture/README.md), [Security](../development/security/README.md), [Testing](../development/testing/README.md), and [Contributing Guidelines](../development/contributing/guidelines.md).
+- [Architecture Overview](../reference/architecture/overview.md) and [Ecosystem Reference](../reference/architecture/ecosystem.md) for a deeper look at how this repository fits together.
+- [Architecture Diagrams](../diagrams/architecture/README.md) for the full set of Mermaid diagrams, including the agent enrollment sequence and component relationships.
 
-## Where to Go Next
+> For community support and discussion, Flamingo does not use GitHub Issues or GitHub Discussions for this project. Everything is managed through the OpenMSP Slack community at https://www.openmsp.ai/.
 
-- Review the [Prerequisites](prerequisites.md) to ensure your system is ready
-- Follow the [Quick Start](quick-start.md) to get Fleet running in minutes
-- Work through the [First Steps](first-steps.md) after your initial deployment
+## License
+
+This repository ships two license files that apply to different parts of the codebase:
+
+- The root `LICENSE` file states that content under `docs/` is licensed under **Creative Commons: CC BY-SA 4.0**, content under `ee/` is licensed under the terms in `ee/LICENSE`, client-side JavaScript is licensed under **MIT Expat**, and everything else outside those exclusions is available under the **MIT Expat** license (Copyright 2020-present Fleet Device Management Inc, with portions Copyright 2017 Kolide).
+- A separate `LICENSE.md` file defines **The Flamingo AI Unified License v1.0**, which governs Flamingo AI's own contributions across its products (including OpenFrame) and layers additional terms — such as a restriction on offering the software as a competing commercial managed service — on top of the upstream licenses listed above.
+
+Refer to both files directly in the repository for the exact terms that apply to the code you are working with.
