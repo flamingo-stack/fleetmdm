@@ -874,6 +874,8 @@ type OpenframeHostDiskEncryptionFunc func(ctx context.Context, host *fleet.Host)
 
 type OpenframeRecordDiskEncryptionResultFunc func(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error
 
+type OpenframeQueueWindowsUnlockFunc func(ctx context.Context, hostID uint, script string, delay time.Duration) (bool, error)
+
 type OpenframeRefuseSharedHardwareUUIDFunc func(ctx context.Context, hostID uint, hardwareUUID string) error
 
 type UpdateHostFunc func(ctx context.Context, host *fleet.Host) error
@@ -3431,6 +3433,9 @@ type DataStore struct {
 
 	OpenframeRecordDiskEncryptionResultFunc        OpenframeRecordDiskEncryptionResultFunc
 	OpenframeRecordDiskEncryptionResultFuncInvoked bool
+
+	OpenframeQueueWindowsUnlockFunc        OpenframeQueueWindowsUnlockFunc
+	OpenframeQueueWindowsUnlockFuncInvoked bool
 
 	OpenframeRefuseSharedHardwareUUIDFunc        OpenframeRefuseSharedHardwareUUIDFunc
 	OpenframeRefuseSharedHardwareUUIDFuncInvoked bool
@@ -8331,6 +8336,13 @@ func (s *DataStore) OpenframeRecordDiskEncryptionResult(ctx context.Context, hos
 	s.OpenframeRecordDiskEncryptionResultFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeRecordDiskEncryptionResultFunc(ctx, host, clientError, keyStored)
+}
+
+func (s *DataStore) OpenframeQueueWindowsUnlock(ctx context.Context, hostID uint, script string, delay time.Duration) (bool, error) {
+	s.mu.Lock()
+	s.OpenframeQueueWindowsUnlockFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeQueueWindowsUnlockFunc(ctx, hostID, script, delay)
 }
 
 func (s *DataStore) OpenframeRefuseSharedHardwareUUID(ctx context.Context, hostID uint, hardwareUUID string) error {
