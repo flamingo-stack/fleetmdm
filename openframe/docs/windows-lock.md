@@ -90,7 +90,8 @@ Wipe is refused while a host is locked, by upstream's checks. Fleet can't turn M
 fleetd on Windows runs scripts only when started with `--enable-scripts`, so OpenFrame has to start it with that flag;
 without it the lock is refused. In
 OpenFrame and shared mode the fork then refuses every script that isn't Fleet's own (`openframeRefuseScript`, in
-upstream's `insertNewHostScriptExecution`): a user's, a batch's or a policy's script is refused (422) and not queued.
+upstream's `insertNewHostScriptExecution`): a user's or a batch's script is refused (422) and not queued, and a policy's script
+is not queued when the policy starts failing (`processScriptsForNewlyFailingPolicies`), so it logs no error.
 Internal scripts (lock, unlock, upstream's internal cleanups) and software installs and uninstalls are not affected.
 
 ## Tenancy

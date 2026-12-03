@@ -478,12 +478,30 @@ func TestOpenframeWindowsUnlockDue(t *testing.T) {
 		{"first retry", time.Hour, 1, 15 * time.Minute, true},
 		{"second retry waits twice as long", time.Hour, 2, 29 * time.Minute, false},
 		{"second retry", time.Hour, 2, 30 * time.Minute, true},
-		{"many retries wait a day", 72 * time.Hour, 20, 23 * time.Hour, false},
-		{"many retries after a day", 72 * time.Hour, 20, 24 * time.Hour, true},
+		{"many retries wait the longest delay", 72 * time.Hour, 20, fleet.OpenframeWindowsUnlockMaxRetryDelay - time.Hour, false},
+		{"many retries after the longest delay", 72 * time.Hour, 20, fleet.OpenframeWindowsUnlockMaxRetryDelay, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			require.Equal(t, tc.due, fleet.OpenframeWindowsUnlockDue(tc.sinceLock, tc.attempts, tc.sinceAttempt))
 		})
 	}
+}
+
+func TestOpenframePolicyScriptsNotQueued(t *testing.T) {
+	f := newOpenframeWindowsLockFixture(t)
+	f.ds.AppConfigFunc = func(context.Context) (*fleet.AppConfig, error) {
+		return &fleet.AppConfig{ServerSettings: fleet.ServerSettings{ScriptsDisabled: true}}, nil
+	}
+	failing := map[uint]*bool{1: new(false)}
+	process := func(ctx context.Context) error {
+		return f.impl.processScriptsForNewlyFailingPolicies(ctx, f.host.ID, f.host.TeamID, "windows", new("orbit-key"), new(true),
+			failing, map[uint]struct{}{1: {}})
+	}
+
+	require.NoError(t, process(f.ctx))
+	require.False(t, f.ds.AppConfigFuncInvoked, "OpenFrame mode stops before any policy's script is looked at")
+
+	require.NoError(t, process(f.baseCtx))
+	require.True(t, f.ds.AppConfigFuncInvoked, "upstream outside OpenFrame mode")
 }

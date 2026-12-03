@@ -2413,6 +2413,11 @@ func (svc *Service) processScriptsForNewlyFailingPolicies(
 	if hostOrbitNodeKey == nil || *hostOrbitNodeKey == "" {
 		return nil // vanilla osquery hosts can't run scripts
 	}
+	// >>> OPENFRAME(windows-lock): fleetd runs only Fleet's own scripts in OpenFrame mode, so a policy's script is not queued — openframe/docs/windows-lock.md
+	if fleet.OpenframeWindowsLockEnabled(ctx) {
+		return nil
+	}
+	// <<< OPENFRAME(windows-lock)
 	// not logging here to avoid spamming logs on every policy failure for every no-scripts host even if the policy
 	// doesn't have a script attached
 	if hostScriptsEnabled != nil && !*hostScriptsEnabled {
