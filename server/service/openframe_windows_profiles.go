@@ -1,4 +1,4 @@
-// OPENFRAME(windows-profile-hosts): tenant-facing direct assignments for Windows profiles.
+// >>> OPENFRAME(windows-profile-hosts): tenant-facing direct assignments for Windows profiles.
 package service
 
 import (
@@ -344,3 +344,5 @@ func (svc *Service) OpenframeResendWindowsProfile(ctx context.Context, profileUU
 	}
 	return svc.ds.OpenframeResendWindowsProfile(ctx, profileUUID, hostID)
 }
+
+// <<< OPENFRAME(windows-profile-hosts)

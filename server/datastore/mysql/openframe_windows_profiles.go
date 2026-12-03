@@ -1,4 +1,4 @@
-// OPENFRAME(windows-profile-hosts): tenant-scoped recipients and status for Windows profiles.
+// >>> OPENFRAME(windows-profile-hosts): tenant-scoped recipients and status for Windows profiles.
 package mysql
 
 import (
@@ -655,3 +655,5 @@ func deleteUnassignedOpenframeWindowsProfileStatuses(ctx context.Context, tx sql
 		return ctxerr.Wrap(ctx, err, "retiring Windows profiles that need no remove command")
 	})
 }
+
+// <<< OPENFRAME(windows-profile-hosts)
