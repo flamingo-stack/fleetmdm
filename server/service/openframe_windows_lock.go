@@ -1,0 +1,368 @@
+// >>> OPENFRAME(windows-lock): Fleet Free locks Windows hosts with BitLocker — openframe/docs/windows-lock.md
+
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"net/http"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"github.com/fleetdm/fleet/v4/server/authz"
+	"github.com/fleetdm/fleet/v4/server/contexts/ctxdb"
+	"github.com/fleetdm/fleet/v4/server/contexts/ctxerr"
+	"github.com/fleetdm/fleet/v4/server/fleet"
+	"github.com/fleetdm/fleet/v4/server/mdm"
+	"github.com/google/uuid"
+)
+
+var (
+	errOpenframeLockNoKey = fleet.NewInvalidArgumentError("host_id",
+		"Lock needs BitLocker. Fleet has no recovery key it can read for this PC, so a locked PC couldn't be started again.")
+	errOpenframeLockNoScripts = fleet.NewInvalidArgumentError("host_id",
+		"Can't lock the host because fleetd doesn't run scripts on it.")
+)
+
+// OpenframeLockWindowsHost queues the lock of a Windows host: a script that forces the system drive into BitLocker
+// recovery and restarts the PC, after checking on the PC that the recovery key Fleet holds unlocks the drive.
+func (svc *Service) OpenframeLockWindowsHost(ctx context.Context, hostID uint, message string) (bool, error) {
+	if err := svc.authz.Authorize(ctx, &fleet.Host{}, fleet.ActionList); err != nil {
+		return false, err
+	}
+	host, err := svc.ds.Host(ctx, hostID)
+	if err != nil {
+		return false, ctxerr.Wrap(ctx, err, "get host")
+	}
+	if host.FleetPlatform() != "windows" {
+		return false, nil
+	}
+	if err := svc.authz.Authorize(ctx, fleet.MDMCommandAuthz{TeamID: host.TeamID}, fleet.ActionWrite); err != nil {
+		return false, err
+	}
+
+	if err := openframeValidateWindowsLockMessage(message); err != nil {
+		return false, ctxerr.Wrap(ctx, err)
+	}
+	if host.OrbitNodeKey == nil || *host.OrbitNodeKey == "" || host.ScriptsEnabled == nil || !*host.ScriptsEnabled {
+		return false, ctxerr.Wrap(ctx, errOpenframeLockNoScripts)
+	}
+
+	refs, err := svc.ds.OpenframeHostMDMActionRefs(ctx, host.ID)
+	if err != nil {
+		return false, ctxerr.Wrap(ctx, err, "get host lock/wipe references")
+	}
+	// read on the primary, as the references are: a lagging replica would check an older state than they were read in
+	lockWipe, err := svc.ds.GetHostLockWipeStatus(ctxdb.RequirePrimary(ctx, true), host)
+	if err != nil {
+		return false, ctxerr.Wrap(ctx, err, "get host lock/wipe status")
+	}
+	switch {
+	case lockWipe.IsPendingLock():
+		return false, ctxerr.Wrap(ctx, fleet.NewInvalidArgumentError("host_id", "Host has pending lock request. The host will lock when it comes online."))
+	case lockWipe.IsPendingUnlock():
+		return false, ctxerr.Wrap(ctx, fleet.NewInvalidArgumentError("host_id", "Host has pending unlock request. Host cannot be locked again until unlock is complete."))
+	case lockWipe.IsPendingWipe():
+		return false, ctxerr.Wrap(ctx, fleet.NewInvalidArgumentError("host_id", "Host has pending wipe request. The host will be wiped when it comes online."))
+	case lockWipe.IsLocked():
+		return false, ctxerr.Wrap(ctx, fleet.NewInvalidArgumentError("host_id", "Host is already locked."))
+	case lockWipe.IsWiped():
+		return false, ctxerr.Wrap(ctx, fleet.NewInvalidArgumentError("host_id", "Host is already wiped.").WithStatus(http.StatusConflict))
+	}
+
+	keyHash, err := svc.openframeWindowsRecoveryKeyHash(ctx, host)
+	if err != nil {
+		return false, err
+	}
+
+	request := &fleet.HostScriptRequestPayload{
+		HostID:         host.ID,
+		ScriptContents: openframeWindowsLockScript(uuid.NewString(), keyHash, message),
+	}
+	user := authz.UserFromContext(ctx)
+	if user != nil {
+		request.UserID = &user.ID
+	}
+	if err := svc.ds.OpenframeLockWindowsHostViaScript(ctx, request, refs); err != nil {
+		return false, ctxerr.Wrap(ctx, err, "lock windows host")
+	}
+
+	if err := svc.NewActivity(ctx, user, fleet.ActivityTypeLockedHost{
+		HostID:          host.ID,
+		HostDisplayName: host.DisplayName(),
+	}); err != nil {
+		return false, ctxerr.Wrap(ctx, err, "create activity for lock host request")
+	}
+	return true, nil
+}
+
+func openframeValidateWindowsLockMessage(message string) error {
+	if !utf8.ValidString(message) || utf8.RuneCountInString(message) > fleet.OpenframeWindowsLockMessageMaxLength {
+		return fleet.NewInvalidArgumentError("message",
+			"The message can have up to "+strconv.Itoa(fleet.OpenframeWindowsLockMessageMaxLength)+" characters.")
+	}
+	if strings.IndexFunc(message, unicode.IsControl) >= 0 {
+		return fleet.NewInvalidArgumentError("message", "The message can't have line breaks or other control characters.")
+	}
+	return nil
+}
+
+// openframeWindowsRecoveryKeyHash returns the SHA-256 of the host's current BitLocker recovery key, which the lock script
+// looks for among the drive's recovery passwords. An archived key is not used: it may be of another disk.
+func (svc *Service) openframeWindowsRecoveryKeyHash(ctx context.Context, host *fleet.Host) (string, error) {
+	key, err := svc.ds.GetHostDiskEncryptionKey(ctx, host.ID)
+	switch {
+	case fleet.IsNotFound(err):
+		return "", ctxerr.Wrap(ctx, errOpenframeLockNoKey)
+	case err != nil:
+		return "", ctxerr.Wrap(ctx, err, "get host disk encryption key")
+	case key.Base64Encrypted == "":
+		return "", ctxerr.Wrap(ctx, errOpenframeLockNoKey)
+	}
+	cert, err := svc.openframeWindowsWSTEPCertificate(ctx, host.TeamID, fleet.IsOpenframeSharedMode())
+	if err != nil {
+		return "", ctxerr.Wrap(ctx, err, "get the WSTEP certificate to decrypt the recovery key")
+	}
+	decrypted, err := mdm.DecryptBase64CMS(key.Base64Encrypted, cert.Leaf, cert.PrivateKey)
+	recoveryKey := strings.TrimSpace(string(decrypted))
+	if err != nil || recoveryKey == "" {
+		svc.logger.WarnContext(ctx, "the host's BitLocker recovery key can't be decrypted, not locking", "host_id", host.ID, "err", err)
+		return "", ctxerr.Wrap(ctx, errOpenframeLockNoKey)
+	}
+	sum := sha256.Sum256([]byte(recoveryKey))
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// openframeQueueWindowsUnlock queues, in OpenFrame mode, the unlock script of a locked Windows host that checks in: a
+// locked PC is back only once someone typed its recovery key.
+func (svc *Service) openframeQueueWindowsUnlock(ctx context.Context, host *fleet.Host) {
+	if !fleet.OpenframeWindowsLockEnabled(ctx) || host.FleetPlatform() != "windows" {
+		return
+	}
+	if _, err := svc.ds.OpenframeQueueWindowsUnlock(ctx, host.ID, openframeWindowsUnlockScript); err != nil {
+		svc.logger.ErrorContext(ctx, "failed to queue the unlock script of a locked Windows host", "host_id", host.ID, "err", err)
+		ctxerr.Handle(ctx, err)
+	}
+}
+
+// openframeRecordWindowsLockResult records, in OpenFrame mode, what the lock or unlock script of a Windows host did. An
+// unlock on a PC that hasn't restarted yet records nothing; any unlock that failed is tried again later.
+func (svc *Service) openframeRecordWindowsLockResult(ctx context.Context, host *fleet.Host, action string, result *fleet.HostScriptResult) {
+	if !fleet.OpenframeWindowsLockEnabled(ctx) || host.FleetPlatform() != "windows" || result == nil || result.Canceled || result.ExitCode == nil {
+		return
+	}
+	succeeded := *result.ExitCode == 0
+	var activity fleet.ActivityDetails
+	switch {
+	case action == "lock_ref" && succeeded:
+		activity = fleet.ActivityTypeOpenframeLockCompletedHost{HostID: host.ID, HostDisplayName: host.DisplayName(), HostPlatform: host.Platform}
+	case action == "lock_ref":
+		activity = fleet.ActivityTypeOpenframeLockFailedHost{
+			HostID: host.ID, HostDisplayName: host.DisplayName(), HostPlatform: host.Platform, ExitCode: int(*result.ExitCode),
+		}
+	case action == "unlock_ref" && succeeded:
+		activity = fleet.ActivityTypeUnlockedHost{HostID: host.ID, HostDisplayName: host.DisplayName(), HostPlatform: host.Platform}
+	case action == "unlock_ref" && *result.ExitCode != fleet.OpenframeWindowsUnlockNotRestarted:
+		activity = fleet.ActivityTypeOpenframeUnlockFailedHost{
+			HostID: host.ID, HostDisplayName: host.DisplayName(), HostPlatform: host.Platform, ExitCode: int(*result.ExitCode),
+		}
+	default:
+		return
+	}
+	if err := svc.NewActivity(context.WithoutCancel(ctx), nil, activity); err != nil {
+		svc.logger.ErrorContext(ctx, "failed to create the activity of a Windows lock result", "host_id", host.ID, "activity", activity.ActivityName(), "err", err)
+		ctxerr.Handle(ctx, err)
+	}
+}
+
+// openframeWindowsLockCommon is what the lock and unlock scripts share. The lock is recorded under stateKey; the
+// volatile bootKey, which Windows drops at restart, says the PC hasn't restarted since; a startup task runs the unlock
+// script on the PC itself, so the TPM protector comes back even when fleetd doesn't; BitLockerLastLockId under
+// rootKey keeps the last lock that ran, so a lock fleetd runs again after its result was lost does nothing.
+const openframeWindowsLockCommon = `$drive = $env:SystemDrive
+$rootKey = 'HKLM:\SOFTWARE\OpenFrame'
+$stateKey = 'HKLM:\SOFTWARE\OpenFrame\BitLockerLock'
+$bootKeyPath = 'SOFTWARE\OpenFrame\BitLockerLockBoot'
+$policyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\FVE'
+$taskPath = '\OpenFrame\'
+$taskName = 'BitLocker unlock'
+
+function Restore-RecoveryMessage($state) {
+    if ($state.MessageSet -ne 1) { return }
+    foreach ($name in 'RecoveryKeyMessageSource', 'RecoveryKeyMessage') {
+        $previous = $state."Previous$name"
+        if ($null -eq $previous) {
+            Remove-ItemProperty -Path $policyKey -Name $name -ErrorAction SilentlyContinue
+        } elseif ($name -eq 'RecoveryKeyMessageSource') {
+            Set-ItemProperty -Path $policyKey -Name $name -Value $previous -Type DWord
+        } else {
+            Set-ItemProperty -Path $policyKey -Name $name -Value $previous
+        }
+    }
+}
+
+function Remove-LockState {
+    Remove-Item -Path $stateKey -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path "HKLM:\$bootKeyPath" -Recurse -Force -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+}
+`
+
+const openframeWindowsUnlockScript = `$ErrorActionPreference = 'Stop'
+` + openframeWindowsLockCommon + `
+$state = Get-ItemProperty -Path $stateKey -ErrorAction SilentlyContinue
+if ($null -eq $state) {
+    Unregister-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+    Write-Output "No lock is recorded on this PC."
+    exit 0
+}
+
+if (Test-Path "HKLM:\$bootKeyPath") {
+    Write-Output "The PC hasn't restarted since it was locked."
+    exit 10
+}
+
+if ($state.HadTpm -eq 1) {
+    $volume = Get-BitLockerVolume -MountPoint $drive
+    if (-not ($volume.KeyProtector | Where-Object { "$($_.KeyProtectorType)" -eq 'Tpm' })) {
+        try {
+            Add-BitLockerKeyProtector -MountPoint $drive -TpmProtector | Out-Null
+        } catch {
+            Write-Output "The PC was unlocked, but its TPM protector couldn't be added back: $_"
+            exit 11
+        }
+    }
+}
+
+Restore-RecoveryMessage $state
+Remove-LockState
+Write-Output "Unlocked: the PC started with its recovery key."
+exit 0
+`
+
+const openframeWindowsLockScriptTemplate = `$ErrorActionPreference = 'Stop'
+$lockId = '{{LOCK_ID}}'
+$keyHash = '{{KEY_HASH}}'
+$message = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{{MESSAGE}}'))
+$unlockCommand = '{{UNLOCK_COMMAND}}'
+` + openframeWindowsLockCommon + `
+$root = Get-ItemProperty -Path $rootKey -ErrorAction SilentlyContinue
+if ($null -ne $root -and $root.BitLockerLastLockId -eq $lockId) {
+    Write-Output "This lock already ran on this PC."
+    exit 0
+}
+
+try {
+    $volume = Get-BitLockerVolume -MountPoint $drive
+} catch {
+    Write-Output "BitLocker isn't available on this PC: $_"
+    exit 2
+}
+if ($volume.ProtectionStatus -ne 'On') {
+    Write-Output "BitLocker doesn't protect $drive."
+    exit 2
+}
+
+$sha256 = [Security.Cryptography.SHA256]::Create()
+$keyOnDrive = $false
+foreach ($protector in $volume.KeyProtector) {
+    if ($protector.KeyProtectorType -ne 'RecoveryPassword') { continue }
+    $bytes = [Text.Encoding]::UTF8.GetBytes($protector.RecoveryPassword.Trim())
+    $hash = -join ($sha256.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') })
+    if ($hash -eq $keyHash) { $keyOnDrive = $true }
+}
+if (-not $keyOnDrive) {
+    Write-Output "The recovery key Fleet holds for this PC doesn't unlock $drive."
+    exit 3
+}
+
+$tpm = @($volume.KeyProtector | Where-Object { "$($_.KeyProtectorType)" -like 'Tpm*' })
+if (@($tpm | Where-Object { "$($_.KeyProtectorType)" -ne 'Tpm' }).Count -gt 0) {
+    Write-Output "$drive has a TPM protector with a PIN or a startup key, which the lock would delete and can't restore."
+    exit 4
+}
+
+$state = Get-ItemProperty -Path $stateKey -ErrorAction SilentlyContinue
+if ($null -eq $state) {
+    New-Item -Path $stateKey -Force | Out-Null
+    $policy = Get-ItemProperty -Path $policyKey -ErrorAction SilentlyContinue
+    foreach ($name in 'RecoveryKeyMessageSource', 'RecoveryKeyMessage') {
+        if ($null -ne $policy -and $null -ne $policy.$name) {
+            Set-ItemProperty -Path $stateKey -Name "Previous$name" -Value $policy.$name
+        }
+    }
+    Set-ItemProperty -Path $stateKey -Name HadTpm -Value ([int]($tpm.Count -gt 0)) -Type DWord
+} else {
+    if ($tpm.Count -gt 0) {
+        Set-ItemProperty -Path $stateKey -Name HadTpm -Value 1 -Type DWord
+    }
+    if ($message -eq '' -and $state.MessageSet -eq 1) {
+        Restore-RecoveryMessage $state
+        Set-ItemProperty -Path $stateKey -Name MessageSet -Value 0 -Type DWord
+    }
+}
+
+if ($message -ne '') {
+    if (-not (Test-Path $policyKey)) { New-Item -Path $policyKey | Out-Null }
+    Set-ItemProperty -Path $policyKey -Name RecoveryKeyMessageSource -Value 2 -Type DWord
+    Set-ItemProperty -Path $policyKey -Name RecoveryKeyMessage -Value $message
+    Set-ItemProperty -Path $stateKey -Name MessageSet -Value 1 -Type DWord
+}
+
+try {
+    $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $unlockCommand"
+    $trigger = New-ScheduledTaskTrigger -AtStartup
+    $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+    Register-ScheduledTask -TaskPath $taskPath -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+    [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($bootKeyPath, $true, [Microsoft.Win32.RegistryOptions]::Volatile).Close()
+} catch {
+    Write-Output "The lock couldn't be prepared: $_"
+    Restore-RecoveryMessage (Get-ItemProperty -Path $stateKey)
+    Remove-LockState
+    exit 6
+}
+
+$ErrorActionPreference = 'Continue'
+$output = & manage-bde.exe -forcerecovery $drive 2>&1
+$exitCode = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($exitCode -ne 0) {
+    Write-Output "manage-bde -forcerecovery failed with exit code ${exitCode}: $output"
+    Restore-RecoveryMessage (Get-ItemProperty -Path $stateKey)
+    Remove-LockState
+    exit 5
+}
+
+Set-ItemProperty -Path $rootKey -Name BitLockerLastLockId -Value $lockId
+& shutdown.exe /r /f /t 30 /d p:4:1 /c 'This PC is locked. It starts again with its BitLocker recovery key.'
+Write-Output "Locked $drive; the PC restarts to the BitLocker recovery screen in 30 seconds."
+exit 0
+`
+
+// openframeWindowsLockScript returns the lock script of one request: lockID tells a repeated run of it apart.
+func openframeWindowsLockScript(lockID, keyHash, message string) string {
+	return strings.NewReplacer(
+		"{{LOCK_ID}}", lockID,
+		"{{KEY_HASH}}", keyHash,
+		"{{MESSAGE}}", base64.StdEncoding.EncodeToString([]byte(message)),
+		"{{UNLOCK_COMMAND}}", openframePowerShellEncodedCommand(openframeWindowsUnlockScript),
+	).Replace(openframeWindowsLockScriptTemplate)
+}
+
+// openframePowerShellEncodedCommand encodes a script for powershell.exe -EncodedCommand: base64 of its UTF-16LE text.
+func openframePowerShellEncodedCommand(script string) string {
+	units := utf16.Encode([]rune(script))
+	b := make([]byte, 0, len(units)*2)
+	for _, u := range units {
+		b = binary.LittleEndian.AppendUint16(b, u)
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
+
+// <<< OPENFRAME(windows-lock)
