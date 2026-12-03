@@ -1754,7 +1754,8 @@ func TestGetESPCommands(t *testing.T) {
 		ds.GetWindowsMDMHostForReconcileFunc = func(ctx context.Context, hUUID string) (*fleet.WindowsHostReconcileInfo, error) {
 			return &fleet.WindowsHostReconcileInfo{HostID: 1, UUID: hUUID, TeamID: nil}, nil
 		}
-		ds.ListWindowsProfilesForReconcileByTeamFunc = func(ctx context.Context, teamID uint) ([]*fleet.WindowsProfileForReconcile, error) {
+		// OPENFRAME(windows-profile-hosts): recipient loading is bounded to the requested host IDs.
+		ds.ListWindowsProfilesForReconcileByTeamFunc = func(ctx context.Context, teamID uint, _ ...uint) ([]*fleet.WindowsProfileForReconcile, error) {
 			return []*fleet.WindowsProfileForReconcile{
 				{ProfileUUID: profile.ProfileUUID, ProfileName: profile.Name, TeamID: teamID, Checksum: []byte("c")},
 			}, nil

@@ -3664,7 +3664,9 @@ func ReconcileWindowsProfilesForEnrollingHost(ctx context.Context, ds fleet.Data
 	}
 
 	// Load only profiles for this host's team so the per-host call doesn't scan every profile in the system.
-	teamProfiles, err := ds.ListWindowsProfilesForReconcileByTeam(ctx, host.EffectiveTeamID())
+	// >>> OPENFRAME(windows-profile-hosts): include the enrolling host's explicit assignments.
+	teamProfiles, err := ds.ListWindowsProfilesForReconcileByTeam(primaryCtx, host.EffectiveTeamID(), host.HostID)
+	// <<< OPENFRAME(windows-profile-hosts)
 	if err != nil {
 		return ctxerr.Wrap(ctx, err, "listing windows profiles for reconcile by team")
 	}
@@ -4237,6 +4239,17 @@ func executeWindowsProfileReconcileBatch(
 			}
 			if command == nil {
 				// Every LocURI of the removed profile is still enforced by another profile on these hosts; nothing to send.
+				// >>> OPENFRAME(windows-profile-hosts): still retire the removed profile from per-host status and CDC.
+				if fleet.IsOpenframeSharedMode() {
+					retired := make([]*fleet.MDMWindowsProfilePayload, 0, len(g.hostUUIDs))
+					for _, hostUUID := range g.hostUUIDs {
+						retired = append(retired, payloadByHost[hostUUID])
+					}
+					if err := ds.BulkDeleteMDMWindowsHostsConfigProfiles(ctx, retired); err != nil {
+						return ctxerr.Wrap(ctx, err, "retiring Windows profile statuses")
+					}
+				}
+				// <<< OPENFRAME(windows-profile-hosts)
 				continue
 			}
 
@@ -4259,6 +4272,8 @@ func executeWindowsProfileReconcileBatch(
 					OperationType: fleet.MDMOperationTypeRemove,
 					Status:        &fleet.MDMDeliveryPending,
 					Checksum:      checksum,
+					// OPENFRAME(windows-profile-hosts)
+					DesiredProfileUUIDs: desiredByHost[hostUUID],
 				})
 				logger.DebugContext(ctx, "removing profile", "profile.uuid", rp.ProfileUUID, "host.uuid", rp.HostUUID, "profile.name", rp.ProfileName)
 			}

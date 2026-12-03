@@ -1452,7 +1452,7 @@ type GetMDMWindowsProfilesSummaryFunc func(ctx context.Context, teamID *uint) (*
 
 type GetWindowsMDMHostForReconcileFunc func(ctx context.Context, hostUUID string) (*fleet.WindowsHostReconcileInfo, error)
 
-type ListWindowsProfilesForReconcileByTeamFunc func(ctx context.Context, teamID uint) ([]*fleet.WindowsProfileForReconcile, error)
+type ListWindowsProfilesForReconcileByTeamFunc func(ctx context.Context, teamID uint, hostIDs ...uint) ([]*fleet.WindowsProfileForReconcile, error)
 
 type BulkGetHostMDMWindowsProfilesByUUIDsFunc func(ctx context.Context, hostUUIDs []string) (map[string][]*fleet.MDMWindowsProfilePayload, error)
 
@@ -1493,6 +1493,18 @@ type GetExistingMDMWindowsProfileUUIDsFunc func(ctx context.Context, profileUUID
 type BulkDeleteMDMWindowsHostsConfigProfilesFunc func(ctx context.Context, payload []*fleet.MDMWindowsProfilePayload) error
 
 type NewMDMWindowsConfigProfileFunc func(ctx context.Context, cp fleet.MDMWindowsConfigProfile, usesFleetVars []fleet.FleetVarName) (*fleet.MDMWindowsConfigProfile, error)
+
+type OpenframeCreateWindowsProfileFunc func(ctx context.Context, profile fleet.MDMWindowsConfigProfile, hostIDs []uint) (*fleet.MDMWindowsConfigProfile, error)
+
+type OpenframeListWindowsProfilesFunc func(ctx context.Context) ([]fleet.MDMWindowsConfigProfile, error)
+
+type OpenframeReplaceWindowsProfileHostsFunc func(ctx context.Context, profileUUID string, hostIDs []uint, assignmentGeneration int64) error
+
+type OpenframeListWindowsProfileStatusFunc func(ctx context.Context, profileUUID string) ([]fleet.OpenframeWindowsProfileHostStatus, error)
+
+type OpenframeCountEnrolledWindowsProfileHostsFunc func(ctx context.Context, hostIDs []uint, includeHostIDs bool) (fleet.OpenframeWindowsProfileEnrollment, error)
+
+type OpenframeResendWindowsProfileFunc func(ctx context.Context, profileUUID string, hostID uint) error
 
 type SetOrUpdateMDMWindowsConfigProfileFunc func(ctx context.Context, cp fleet.MDMWindowsConfigProfile) error
 
@@ -4355,6 +4367,24 @@ type DataStore struct {
 
 	NewMDMWindowsConfigProfileFunc        NewMDMWindowsConfigProfileFunc
 	NewMDMWindowsConfigProfileFuncInvoked bool
+
+	OpenframeCreateWindowsProfileFunc        OpenframeCreateWindowsProfileFunc
+	OpenframeCreateWindowsProfileFuncInvoked bool
+
+	OpenframeListWindowsProfilesFunc        OpenframeListWindowsProfilesFunc
+	OpenframeListWindowsProfilesFuncInvoked bool
+
+	OpenframeReplaceWindowsProfileHostsFunc        OpenframeReplaceWindowsProfileHostsFunc
+	OpenframeReplaceWindowsProfileHostsFuncInvoked bool
+
+	OpenframeListWindowsProfileStatusFunc        OpenframeListWindowsProfileStatusFunc
+	OpenframeListWindowsProfileStatusFuncInvoked bool
+
+	OpenframeCountEnrolledWindowsProfileHostsFunc        OpenframeCountEnrolledWindowsProfileHostsFunc
+	OpenframeCountEnrolledWindowsProfileHostsFuncInvoked bool
+
+	OpenframeResendWindowsProfileFunc        OpenframeResendWindowsProfileFunc
+	OpenframeResendWindowsProfileFuncInvoked bool
 
 	SetOrUpdateMDMWindowsConfigProfileFunc        SetOrUpdateMDMWindowsConfigProfileFunc
 	SetOrUpdateMDMWindowsConfigProfileFuncInvoked bool
@@ -10341,11 +10371,11 @@ func (s *DataStore) GetWindowsMDMHostForReconcile(ctx context.Context, hostUUID 
 	return s.GetWindowsMDMHostForReconcileFunc(ctx, hostUUID)
 }
 
-func (s *DataStore) ListWindowsProfilesForReconcileByTeam(ctx context.Context, teamID uint) ([]*fleet.WindowsProfileForReconcile, error) {
+func (s *DataStore) ListWindowsProfilesForReconcileByTeam(ctx context.Context, teamID uint, hostIDs ...uint) ([]*fleet.WindowsProfileForReconcile, error) {
 	s.mu.Lock()
 	s.ListWindowsProfilesForReconcileByTeamFuncInvoked = true
 	s.mu.Unlock()
-	return s.ListWindowsProfilesForReconcileByTeamFunc(ctx, teamID)
+	return s.ListWindowsProfilesForReconcileByTeamFunc(ctx, teamID, hostIDs...)
 }
 
 func (s *DataStore) BulkGetHostMDMWindowsProfilesByUUIDs(ctx context.Context, hostUUIDs []string) (map[string][]*fleet.MDMWindowsProfilePayload, error) {
@@ -10486,6 +10516,48 @@ func (s *DataStore) NewMDMWindowsConfigProfile(ctx context.Context, cp fleet.MDM
 	s.NewMDMWindowsConfigProfileFuncInvoked = true
 	s.mu.Unlock()
 	return s.NewMDMWindowsConfigProfileFunc(ctx, cp, usesFleetVars)
+}
+
+func (s *DataStore) OpenframeCreateWindowsProfile(ctx context.Context, profile fleet.MDMWindowsConfigProfile, hostIDs []uint) (*fleet.MDMWindowsConfigProfile, error) {
+	s.mu.Lock()
+	s.OpenframeCreateWindowsProfileFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeCreateWindowsProfileFunc(ctx, profile, hostIDs)
+}
+
+func (s *DataStore) OpenframeListWindowsProfiles(ctx context.Context) ([]fleet.MDMWindowsConfigProfile, error) {
+	s.mu.Lock()
+	s.OpenframeListWindowsProfilesFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeListWindowsProfilesFunc(ctx)
+}
+
+func (s *DataStore) OpenframeReplaceWindowsProfileHosts(ctx context.Context, profileUUID string, hostIDs []uint, assignmentGeneration int64) error {
+	s.mu.Lock()
+	s.OpenframeReplaceWindowsProfileHostsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeReplaceWindowsProfileHostsFunc(ctx, profileUUID, hostIDs, assignmentGeneration)
+}
+
+func (s *DataStore) OpenframeListWindowsProfileStatus(ctx context.Context, profileUUID string) ([]fleet.OpenframeWindowsProfileHostStatus, error) {
+	s.mu.Lock()
+	s.OpenframeListWindowsProfileStatusFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeListWindowsProfileStatusFunc(ctx, profileUUID)
+}
+
+func (s *DataStore) OpenframeCountEnrolledWindowsProfileHosts(ctx context.Context, hostIDs []uint, includeHostIDs bool) (fleet.OpenframeWindowsProfileEnrollment, error) {
+	s.mu.Lock()
+	s.OpenframeCountEnrolledWindowsProfileHostsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeCountEnrolledWindowsProfileHostsFunc(ctx, hostIDs, includeHostIDs)
+}
+
+func (s *DataStore) OpenframeResendWindowsProfile(ctx context.Context, profileUUID string, hostID uint) error {
+	s.mu.Lock()
+	s.OpenframeResendWindowsProfileFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeResendWindowsProfileFunc(ctx, profileUUID, hostID)
 }
 
 func (s *DataStore) SetOrUpdateMDMWindowsConfigProfile(ctx context.Context, cp fleet.MDMWindowsConfigProfile) error {

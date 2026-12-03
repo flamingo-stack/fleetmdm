@@ -27,6 +27,11 @@ func ComputeWindowsReconcileDeltas(
 
 		for _, p := range teamProfiles {
 			// Determine if this profile should be on this host
+			// >>> OPENFRAME(windows-profile-hosts): an empty selection delivers to nobody in shared Fleet.
+			if _, assigned := p.TargetHostIDs[host.HostID]; p.RequireTargetHosts && !assigned {
+				continue
+			}
+			// <<< OPENFRAME(windows-profile-hosts)
 			if !reconcile.EntityAppliesToHost(p, host.EffectiveTeamID(), host.LabelUpdatedAt, labelsForHost) {
 				continue
 			}
@@ -120,6 +125,11 @@ func DesiredWindowsProfileUUIDsByHost(
 		labelsForHost := hostLabels[host.HostID]
 		var desired []string
 		for _, p := range teamProfiles {
+			// >>> OPENFRAME(windows-profile-hosts): protect only LocURIs still assigned to the host.
+			if _, assigned := p.TargetHostIDs[host.HostID]; p.RequireTargetHosts && !assigned {
+				continue
+			}
+			// <<< OPENFRAME(windows-profile-hosts)
 			if !reconcile.EntityAppliesToHost(p, host.EffectiveTeamID(), host.LabelUpdatedAt, labelsForHost) {
 				continue
 			}

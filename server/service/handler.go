@@ -850,6 +850,20 @@ func attachFleetAPIRoutes(r *mux.Router, svc fleet.Service, config config.FleetC
 	mdmAnyMW.POST("/api/_version_/fleet/configuration_profiles/resend/batch", batchResendMDMProfileToHostsEndpoint, batchResendMDMProfileToHostsRequest{})
 	mdmAnyMW.GET("/api/_version_/fleet/configuration_profiles/{profile_uuid}/status", getMDMConfigProfileStatusEndpoint, getMDMConfigProfileStatusRequest{})
 
+	// >>> OPENFRAME(windows-profile-hosts): shared-only Windows administration — openframe/docs/windows-profile-assignment.md
+	if fleet.IsOpenframeSharedMode() {
+		const profiles = "/api/_version_/fleet/openframe/windows_profiles"
+		ue.WithRequestBodySizeLimit(fleet.MaxMDMCommandSize).POST(profiles, openframeCreateWindowsProfileEndpoint, openframeCreateWindowsProfileRequest{})
+		ue.WithRequestBodySizeLimit(fleet.MaxMDMCommandSize).POST(profiles+"/enrolled_host_count", openframeCountEnrolledWindowsProfileHostsEndpoint, openframeEnrolledWindowsProfileHostCountRequest{})
+		ue.GET(profiles, openframeListWindowsProfilesEndpoint, openframeListWindowsProfilesRequest{})
+		ue.GET(profiles+"/{profile_uuid}", openframeGetWindowsProfileEndpoint, openframeWindowsProfileRequest{})
+		ue.DELETE(profiles+"/{profile_uuid}", openframeDeleteWindowsProfileEndpoint, openframeWindowsProfileRequest{})
+		ue.WithRequestBodySizeLimit(fleet.MaxMDMCommandSize).PUT(profiles+"/{profile_uuid}/hosts", openframeReplaceWindowsProfileHostsEndpoint, openframeReplaceWindowsProfileHostsRequest{})
+		ue.GET(profiles+"/{profile_uuid}/status", openframeWindowsProfileStatusEndpoint, openframeWindowsProfileRequest{})
+		ue.POST(profiles+"/{profile_uuid}/hosts/{host_id:[0-9]+}/resend", openframeResendWindowsProfileEndpoint, openframeResendWindowsProfileRequest{})
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
+
 	// Deprecated: PATCH /mdm/apple/settings is deprecated, replaced by POST /disk_encryption.
 	// It was only used to set disk encryption.
 	mdmAnyMW.PATCH("/api/_version_/fleet/mdm/apple/settings", updateMDMAppleSettingsEndpoint, updateMDMAppleSettingsRequest{})

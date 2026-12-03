@@ -1502,11 +1502,23 @@ func (svc *Service) DeleteMDMWindowsConfigProfile(ctx context.Context, profileUU
 	var teamName string
 	teamID := *prof.TeamID
 	if teamID >= 1 {
-		tm, err := svc.EnterpriseOverrides.TeamByIDOrName(ctx, &teamID, nil)
-		if err != nil {
-			return ctxerr.Wrap(ctx, err)
+		// >>> OPENFRAME(windows-profile-hosts): a pinned Free request can read its own team.
+		if _, pinned := fleet.OpenframeTeamID(ctx); pinned && fleet.IsOpenframeSharedMode() {
+			tm, err := svc.ds.TeamLite(ctx, teamID)
+			if err != nil {
+				return ctxerr.Wrap(ctx, err)
+			}
+			teamName = tm.Name
+		} else {
+			// <<< OPENFRAME(windows-profile-hosts)
+			tm, err := svc.EnterpriseOverrides.TeamByIDOrName(ctx, &teamID, nil)
+			if err != nil {
+				return ctxerr.Wrap(ctx, err)
+			}
+			teamName = tm.Name
+			// >>> OPENFRAME(windows-profile-hosts)
 		}
-		teamName = tm.Name
+		// <<< OPENFRAME(windows-profile-hosts)
 	}
 
 	// now we can do a specific authz check based on team id of profile before we delete the profile

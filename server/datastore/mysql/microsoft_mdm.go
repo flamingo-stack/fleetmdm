@@ -627,14 +627,38 @@ func (ds *Datastore) MDMWindowsEnqueueCommandAndUpsertHostProfiles(ctx context.C
 
 	executeBatch := func() error {
 		return ds.withRetryTxx(ctx, func(tx sqlx.ExtContext) error {
+			// >>> OPENFRAME(windows-profile-hosts): close the window between reconciliation and queue insertion.
+			var recipients []openframeWindowsProfileRecipient
+			shared := openframeSharedMode(ctx)
+			if shared {
+				var err error
+				recipients, err = sharedWindowsProfileWrites(ctx, tx, queueHostUUIDs, payloadByHostUUID)
+				if err != nil {
+					return err
+				}
+				if len(recipients) == 0 {
+					return nil
+				}
+			}
+			// <<< OPENFRAME(windows-profile-hosts)
 			// Enqueuing the command and flagging the affected enrollments both need the latest enrollment id per host UUID
 			// (SELECT MAX(id) ... GROUP BY host_uuid).
 			if len(queueHostUUIDs) > 0 {
 				// Hosts whose enrollment was deleted resolve to no id and are silently skipped.
-				enrollmentIDs, err := ds.getEnrollmentIDsByHostUUIDDB(ctx, tx, queueHostUUIDs)
-				if err != nil {
-					return ctxerr.Wrap(ctx, err, "resolving enrollment ids for MDMWindowsCommandQueue insert")
+				// >>> OPENFRAME(windows-profile-hosts): use the enrollment locked with each authorized host.
+				var enrollmentIDs []uint
+				if shared {
+					for _, recipient := range recipients {
+						enrollmentIDs = append(enrollmentIDs, recipient.EnrollmentID)
+					}
+				} else {
+					var err error
+					enrollmentIDs, err = ds.getEnrollmentIDsByHostUUIDDB(ctx, tx, queueHostUUIDs)
+					if err != nil {
+						return ctxerr.Wrap(ctx, err, "resolving enrollment ids for MDMWindowsCommandQueue insert")
+					}
 				}
+				// <<< OPENFRAME(windows-profile-hosts)
 				if len(enrollmentIDs) > 0 {
 					// Plain VALUES insert keyed by the resolved enrollment ids; the unique (enrollment_id, command_uuid) key still
 					// surfaces a duplicate the same way the INSERT ... SELECT did.
@@ -666,6 +690,11 @@ func (ds *Datastore) MDMWindowsEnqueueCommandAndUpsertHostProfiles(ctx context.C
 				}
 			}
 
+			// >>> OPENFRAME(windows-profile-hosts): stamp primary host and tenant identities for CDC.
+			if shared {
+				return upsertOpenframeWindowsProfileStatuses(ctx, tx, recipients, payloadByHostUUID)
+			}
+			// <<< OPENFRAME(windows-profile-hosts)
 			// Should never happen
 			if len(profileArgs) == 0 {
 				return nil
@@ -900,6 +929,11 @@ func (ds *Datastore) MDMWindowsGetPendingCommands(ctx context.Context, enrollmen
 		SELECT 1 FROM windows_mdm_command_queue wmcq
 		WHERE wmcq.enrollment_id = ? AND wmcq.acked_at IS NULL
 	)`
+	// >>> OPENFRAME(windows-profile-hosts): a removed assignment cancels its pending queue entries on the primary.
+	if openframeSharedMode(ctx) {
+		ctx = ctxdb.RequirePrimary(ctx, true)
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
 	var hasPending bool
 	if err := sqlx.GetContext(ctx, ds.reader(ctx), &hasPending, probe, enrollmentID); err != nil {
 		return nil, ctxerr.Wrap(ctx, err, "probe pending Windows MDM commands")
@@ -943,10 +977,30 @@ func (ds *Datastore) MDMWindowsSaveResponse(ctx context.Context, enrolledDevice 
 	if enrolledDevice == nil {
 		return nil, ctxerr.New(ctx, "enrolled device is nil")
 	}
+	// >>> OPENFRAME(windows-profile-hosts): profile answers use the validated enrollment's tenant.
+	if openframeSharedMode(ctx) && enrolledDevice.OpenframeTeamID != nil {
+		ctx = fleet.NewOpenframeTeamContext(ctx, *enrolledDevice.OpenframeTeamID)
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
 
 	var result *fleet.MDMWindowsSaveResponseResult
 	if err := ds.withRetryTxx(ctx, func(tx sqlx.ExtContext) error {
 		result = nil
+		// >>> OPENFRAME(windows-profile-hosts): device calls without a tenant context use the exact enrollment.
+		shared := openframeSharedMode(ctx)
+		profileCtx := ctx
+		profileTeam, hasProfileTeam := fleet.OpenframeTeamID(ctx)
+		if shared && !hasProfileTeam {
+			var team sql.NullInt64
+			if err := sqlx.GetContext(ctx, tx, &team, "SELECT team_id FROM mdm_windows_enrollments WHERE id = ?", enrolledDevice.ID); err != nil {
+				return ctxerr.Wrap(ctx, err, "resolving Windows profile response tenant")
+			}
+			if team.Valid {
+				profileTeam, hasProfileTeam = uint(team.Int64), true
+				profileCtx = fleet.NewOpenframeTeamContext(ctx, profileTeam)
+			}
+		}
+		// <<< OPENFRAME(windows-profile-hosts)
 
 		// store the full response
 		const saveFullRespStmt = `INSERT INTO windows_mdm_responses (enrollment_id, raw_response) VALUES (?, ?)`
@@ -1019,6 +1073,16 @@ func (ds *Datastore) MDMWindowsSaveResponse(ctx context.Context, enrolledDevice 
 		if opErr != nil {
 			return ctxerr.Wrap(ctx, opErr, "building IN for operation types")
 		}
+		// >>> OPENFRAME(windows-profile-hosts): device results only classify profile commands from their tenant.
+		if shared && hasProfileTeam {
+			opStmt += ` AND team_id = ? AND EXISTS (
+				SELECT 1 FROM windows_mdm_command_queue q
+				WHERE q.enrollment_id = ? AND q.command_uuid = host_mdm_windows_profiles.command_uuid)`
+			opArgs = append(opArgs, profileTeam, enrolledDevice.ID)
+		} else if shared {
+			opStmt += " AND FALSE"
+		}
+		// <<< OPENFRAME(windows-profile-hosts)
 		var opResults []struct {
 			CommandUUID   string                 `db:"command_uuid"`
 			OperationType fleet.MDMOperationType `db:"operation_type"`
@@ -1030,11 +1094,20 @@ func (ds *Datastore) MDMWindowsSaveResponse(ctx context.Context, enrolledDevice 
 			cmdOperationTypes[r.CommandUUID] = r.OperationType
 		}
 
+		// >>> OPENFRAME(windows-profile-hosts): shared profile reasons lead with the refused setting.
+		buildProfilePayload := fleet.BuildMDMWindowsProfilePayloadFromMDMResponse
+		if shared {
+			buildProfilePayload = fleet.BuildOpenframeWindowsProfilePayloadFromMDMResponse
+		}
+		// <<< OPENFRAME(windows-profile-hosts)
 		for _, cmd := range matchingCmds {
 			statusCode := ""
 			if status, ok := enrichedSyncML.CmdRefUUIDToStatus[cmd.CommandUUID]; ok && status.Data != nil {
 				statusCode = *status.Data
-				if status.Cmd != nil {
+				// >>> OPENFRAME(windows-profile-hosts): only dispatched profile commands can change status.
+				operation, isProfileCommand := cmdOperationTypes[cmd.CommandUUID]
+				if status.Cmd != nil && (!shared || isProfileCommand) {
+					// <<< OPENFRAME(windows-profile-hosts)
 					// The raw MDM command may contain a $FLEET_SECRET_XXX, which should never be exposed or stored unencrypted.
 					// Note: As of 2024/12/17, on <Add>, <Replace>, and <Exec> commands are exposed to Windows MDM users, so we should not see any secrets in <Atomic> commands. This code is here for future-proofing.
 					rawCommandStr := string(cmd.RawCommand)
@@ -1046,8 +1119,10 @@ func (ds *Datastore) MDMWindowsSaveResponse(ctx context.Context, enrolledDevice 
 					// Secret may be found in the command, so we make a new struct with the expanded secret.
 					cmdWithSecret := cmd
 					cmdWithSecret.RawCommand = []byte(rawCommandWithSecret)
-					pp, err := fleet.BuildMDMWindowsProfilePayloadFromMDMResponse(cmdWithSecret, enrichedSyncML.CmdRefUUIDToStatus,
-						enrolledDevice.HostUUID, cmdOperationTypes[cmd.CommandUUID] == fleet.MDMOperationTypeRemove)
+					// >>> OPENFRAME(windows-profile-hosts)
+					pp, err := buildProfilePayload(cmdWithSecret, enrichedSyncML.CmdRefUUIDToStatus,
+						enrolledDevice.HostUUID, operation == fleet.MDMOperationTypeRemove)
+					// <<< OPENFRAME(windows-profile-hosts)
 					if err != nil {
 						return ctxerr.Wrap(ctx, err, "building profile payload from MDM response")
 					}
@@ -1074,9 +1149,13 @@ func (ds *Datastore) MDMWindowsSaveResponse(ctx context.Context, enrolledDevice 
 			}
 		}
 
-		if err := updateMDMWindowsHostProfileStatusFromResponseDB(ctx, tx, potentialProfilePayloads); err != nil {
-			return ctxerr.Wrap(ctx, err, "updating host profile status")
+		// >>> OPENFRAME(windows-profile-hosts)
+		if !shared || hasProfileTeam {
+			if err := updateMDMWindowsHostProfileStatusFromResponseDB(profileCtx, tx, potentialProfilePayloads); err != nil {
+				return ctxerr.Wrap(ctx, err, "updating host profile status")
+			}
 		}
+		// <<< OPENFRAME(windows-profile-hosts)
 
 		// store the command results
 		const insertResultsStmt = `
@@ -1214,6 +1293,18 @@ func updateMDMWindowsHostProfileStatusFromResponseDB(
 	if err != nil {
 		return ctxerr.Wrap(ctx, err, "building sqlx.In query")
 	}
+	// >>> OPENFRAME(windows-profile-hosts): pin to the enrollment tenant and serialize against new commands.
+	var responseTeam *uint
+	if openframeSharedMode(ctx) {
+		team, err := openframeWindowsProfileTeam(ctx)
+		if err != nil {
+			return err
+		}
+		responseTeam = &team
+		stmt += " AND team_id = ? AND status IS NOT NULL FOR UPDATE"
+		args = append(args, team)
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
 	var matchingHostProfiles []fleet.MDMWindowsProfilePayload
 	if err := sqlx.SelectContext(ctx, tx, &matchingHostProfiles, stmt, args...); err != nil {
 		return ctxerr.Wrap(ctx, err, "running query to get matching profiles")
@@ -1270,6 +1361,12 @@ func updateMDMWindowsHostProfileStatusFromResponseDB(
 		if err != nil {
 			return ctxerr.Wrap(ctx, err, "building IN for remove cleanup")
 		}
+		// >>> OPENFRAME(windows-profile-hosts)
+		if responseTeam != nil {
+			deleteStmt += " AND team_id = ?"
+			deleteArgs = append(deleteArgs, *responseTeam)
+		}
+		// <<< OPENFRAME(windows-profile-hosts)
 		if _, err = tx.ExecContext(ctx, deleteStmt, deleteArgs...); err != nil {
 			return ctxerr.Wrap(ctx, err, "cleaning up completed remove profiles")
 		}
@@ -1612,12 +1709,22 @@ SELECT
 	created_at,
 	uploaded_at
 FROM
-	mdm_windows_configuration_profiles
+	mdm_windows_configuration_profiles p
 WHERE
 	profile_uuid=?`
 
+	// >>> OPENFRAME(windows-profile-hosts): a foreign profile and a missing profile are both NotFound.
+	args := []any{profileUUID}
+	if team, ok := fleet.OpenframeTeamID(ctx); ok {
+		stmt += " AND team_id = ?"
+		args = append(args, team)
+		if openframeSharedMode(ctx) {
+			stmt += openframeDirectWindowsProfileFilter
+		}
+	}
 	var res fleet.MDMWindowsConfigProfile
-	err := sqlx.GetContext(ctx, ds.reader(ctx), &res, stmt, profileUUID)
+	err := sqlx.GetContext(ctx, ds.reader(ctx), &res, stmt, args...)
+	// <<< OPENFRAME(windows-profile-hosts)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, ctxerr.Wrap(ctx, notFound("MDMWindowsProfile").WithName(profileUUID))
@@ -1652,6 +1759,16 @@ WHERE
 
 func (ds *Datastore) DeleteMDMWindowsConfigProfile(ctx context.Context, profileUUID string) error {
 	return ds.withRetryTxx(ctx, func(tx sqlx.ExtContext) error {
+		// >>> OPENFRAME(windows-profile-hosts): verify ownership in the transaction before retaining or deleting content.
+		if team, ok := fleet.OpenframeTeamID(ctx); ok && openframeSharedMode(ctx) {
+			if _, err := lockOpenframeWindowsProfile(ctx, tx, team, profileUUID); err != nil {
+				return err
+			}
+			if err := retainOpenframeWindowsProfileIdentity(ctx, tx, profileUUID); err != nil {
+				return err
+			}
+		}
+		// <<< OPENFRAME(windows-profile-hosts)
 		// Retain the profile's content so the profile-manager cron can build <Delete> commands after the definition is gone.
 		// This must run before the definition row is deleted. deleteMDMWindowsConfigProfile returns notFound if it does not exist.
 		if err := ds.copyWindowsConfigProfilesToPendingDeleteDB(ctx, tx, []string{profileUUID}); err != nil {
@@ -1660,6 +1777,13 @@ func (ds *Datastore) DeleteMDMWindowsConfigProfile(ctx context.Context, profileU
 		if err := deleteMDMWindowsConfigProfile(ctx, tx, profileUUID); err != nil {
 			return err
 		}
+		// >>> OPENFRAME(windows-profile-hosts): deleted assignments cannot leave deliverable install commands.
+		if team, ok := fleet.OpenframeTeamID(ctx); ok && openframeSharedMode(ctx) {
+			if err := cancelStaleOpenframeWindowsProfileCommands(ctx, tx, team, profileUUID); err != nil {
+				return err
+			}
+		}
+		// <<< OPENFRAME(windows-profile-hosts)
 		return ds.cancelWindowsHostInstallsForDeletedMDMProfiles(ctx, tx, []string{profileUUID})
 	})
 }
@@ -1695,10 +1819,16 @@ func (ds *Datastore) cancelWindowsHostInstallsForDeletedMDMProfiles(
 	//     resolves), so a remove row only ever persists while verifying.
 	//   - never-sent installs (status IS NULL): nothing was delivered, so no <Delete> is needed.
 	// Sent installs and pending removes are left untouched for the reconciler.
+	neverSent := "status IS NULL"
+	// >>> OPENFRAME(windows-profile-hosts): a retry can be pending after an earlier command left the server.
+	if openframeSharedMode(ctx) {
+		neverSent += " AND command_uuid = ''"
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
 	delStmt, delArgs, err := sqlx.In(`
 	DELETE FROM host_mdm_windows_profiles
 	WHERE profile_uuid IN (?)
-		AND ((operation_type = ? AND status = ?) OR (operation_type = ? AND status IS NULL))`,
+		AND ((operation_type = ? AND status = ?) OR (operation_type = ? AND `+neverSent+`))`,
 		profileUUIDs, fleet.MDMOperationTypeRemove, fleet.MDMDeliveryVerifying, fleet.MDMOperationTypeInstall)
 	if err != nil {
 		return ctxerr.Wrap(ctx, err, "building IN for deleted-profile host-row cleanup")
@@ -2215,6 +2345,12 @@ func (ds *Datastore) BulkUpsertMDMWindowsHostProfiles(ctx context.Context, paylo
 		return nil
 	}
 
+	// >>> OPENFRAME(windows-profile-hosts): even commands that fail before sending need tenant-attributed status.
+	if openframeSharedMode(ctx) {
+		return ds.bulkUpsertOpenframeWindowsProfileStatuses(ctx, payload)
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
+
 	executeUpsertBatch := func(valuePart string, args []any) error {
 		stmt := fmt.Sprintf(`
 	    INSERT INTO host_mdm_windows_profiles (
@@ -2383,6 +2519,11 @@ func (ds *Datastore) GetMDMWindowsProfilesContents(ctx context.Context, uuids []
 
 func (ds *Datastore) BulkDeleteMDMWindowsHostsConfigProfiles(ctx context.Context, profs []*fleet.MDMWindowsProfilePayload) error {
 	return ds.withTx(ctx, func(tx sqlx.ExtContext) error {
+		// >>> OPENFRAME(windows-profile-hosts): terminal removals that need no command lose their status row.
+		if openframeSharedMode(ctx) {
+			return deleteUnassignedOpenframeWindowsProfileStatuses(ctx, tx, profs)
+		}
+		// <<< OPENFRAME(windows-profile-hosts)
 		return ds.bulkDeleteMDMWindowsHostsConfigProfilesDB(ctx, tx, profs)
 	})
 }
@@ -2444,7 +2585,18 @@ func (ds *Datastore) bulkDeleteMDMWindowsHostsConfigProfilesDB(
 }
 
 func (ds *Datastore) NewMDMWindowsConfigProfile(ctx context.Context, cp fleet.MDMWindowsConfigProfile, usesFleetVars []fleet.FleetVarName) (*fleet.MDMWindowsConfigProfile, error) {
+	// >>> OPENFRAME(windows-profile-hosts): reuse the same atomic profile creation for explicit recipients.
+	return ds.newMDMWindowsConfigProfileWithAssignments(ctx, cp, usesFleetVars, nil)
+}
+
+func (ds *Datastore) newMDMWindowsConfigProfileWithAssignments(ctx context.Context, cp fleet.MDMWindowsConfigProfile, usesFleetVars []fleet.FleetVarName, openframeHostIDs *[]uint) (*fleet.MDMWindowsConfigProfile, error) {
+	// <<< OPENFRAME(windows-profile-hosts)
 	profileUUID := "w" + uuid.New().String()
+	// >>> OPENFRAME(windows-profile-hosts): retry a lost response using the caller's stored UUID.
+	if openframeHostIDs != nil && cp.ProfileUUID != "" {
+		profileUUID = cp.ProfileUUID
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
 	insertProfileStmt := `
 INSERT INTO
     mdm_windows_configuration_profiles (profile_uuid, team_id, name, syncml, uploaded_at)
@@ -2463,7 +2615,20 @@ INSERT INTO
 		teamID = *cp.TeamID
 	}
 
-	err := ds.withTx(ctx, func(tx sqlx.ExtContext) error {
+	transaction := ds.withTx
+	// >>> OPENFRAME(windows-profile-hosts): assignments can contend with the profile reconciler.
+	if openframeHostIDs != nil {
+		transaction = ds.withRetryTxx
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
+	err := transaction(ctx, func(tx sqlx.ExtContext) error {
+		// >>> OPENFRAME(windows-profile-hosts): keep the UUID claimed after deletion so a late create cannot restore the profile.
+		if openframeHostIDs != nil {
+			if err := claimOpenframeWindowsProfileIdentity(ctx, tx, profileUUID); err != nil {
+				return err
+			}
+		}
+		// <<< OPENFRAME(windows-profile-hosts)
 		res, err := tx.ExecContext(ctx, insertProfileStmt, profileUUID, teamID, cp.Name, cp.SyncML, cp.Name, teamID, cp.Name, teamID, cp.Name, teamID)
 		if err != nil {
 			switch {
@@ -2486,6 +2651,17 @@ INSERT INTO
 				TeamID:       cp.TeamID,
 			}
 		}
+
+		// >>> OPENFRAME(windows-profile-hosts): recipients become visible with the profile or not at all.
+		if openframeHostIDs != nil {
+			if err := insertOpenframeWindowsProfileHosts(ctx, tx, teamID, profileUUID, *openframeHostIDs); err != nil {
+				return ctxerr.Wrap(ctx, err, "assigning Windows profile recipients")
+			}
+			if err := resetOpenframeWindowsProfileRemovals(ctx, tx, teamID, profileUUID, *openframeHostIDs); err != nil {
+				return err
+			}
+		}
+		// <<< OPENFRAME(windows-profile-hosts)
 
 		labels := make([]fleet.ConfigurationProfileLabel, 0, len(cp.LabelsIncludeAll)+len(cp.LabelsIncludeAny)+len(cp.LabelsExcludeAny))
 		for i := range cp.LabelsIncludeAll {
@@ -3056,23 +3232,38 @@ func (ds *Datastore) GetWindowsMDMCommandsForResending(ctx context.Context, devi
 		FROM windows_mdm_commands wmc INNER JOIN windows_mdm_command_queue wmcq ON wmcq.enrollment_id = (SELECT id from mdm_windows_enrollments WHERE mdm_device_id = ? ORDER BY created_at DESC, id DESC LIMIT 1) AND wmcq.command_uuid = wmc.command_uuid WHERE`
 
 	args := []any{deviceID}
-	for idx, commandId := range failedCommandIds {
+	// >>> OPENFRAME(windows-profile-hosts): the Add-to-Replace fallback reads only this tenant's live queue.
+	if openframeSharedMode(ctx) {
+		fence, fenceArgs := openframeWindowsEnrollmentFence(ctx)
+		stmt = `SELECT wmc.command_uuid, wmc.raw_command, wmc.target_loc_uri, wmc.created_at, wmc.updated_at
+			FROM windows_mdm_commands wmc JOIN windows_mdm_command_queue wmcq ON wmcq.command_uuid = wmc.command_uuid
+			WHERE wmcq.acked_at IS NULL AND wmcq.enrollment_id = (SELECT e.id FROM mdm_windows_enrollments e
+				WHERE e.mdm_device_id = ?` + fence + ` ORDER BY e.created_at DESC, e.id DESC LIMIT 1) AND (`
+		args = append(args, fenceArgs...)
+		ctx = ctxdb.RequirePrimary(ctx, true)
+	}
+	argumentCount := len(args)
+	// <<< OPENFRAME(windows-profile-hosts)
+	for _, commandId := range failedCommandIds {
 		if commandId == "" {
 			continue
 		}
 
 		stmt += " wmc.raw_command LIKE ? OR "
 		args = append(args, "%<CmdID>"+commandId+"</CmdID>%")
-		if idx == len(failedCommandIds)-1 {
-			stmt = strings.TrimSuffix(stmt, " OR ")
-		}
 	}
 
-	if len(args) == 1 {
+	if len(args) == argumentCount {
 		// No valid command IDs were provided, return empty result to avoid returning all commands for the device.
 		return []*fleet.MDMWindowsCommand{}, nil
 	}
 
+	stmt = strings.TrimSuffix(stmt, " OR ")
+	// >>> OPENFRAME(windows-profile-hosts)
+	if openframeSharedMode(ctx) {
+		stmt += ")"
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
 	stmt += fmt.Sprintf(" ORDER BY created_at DESC LIMIT %d", len(failedCommandIds))
 
 	var commands []*fleet.MDMWindowsCommand
@@ -3084,6 +3275,11 @@ func (ds *Datastore) GetWindowsMDMCommandsForResending(ctx context.Context, devi
 }
 
 func (ds *Datastore) ResendWindowsMDMCommand(ctx context.Context, mdmDeviceId string, newCmd *fleet.MDMWindowsCommand, oldCmd *fleet.MDMWindowsCommand) error {
+	// >>> OPENFRAME(windows-profile-hosts): profile Add fallback cannot race a delete or unassignment.
+	if openframeSharedMode(ctx) {
+		return ds.resendOpenframeWindowsMDMCommand(ctx, mdmDeviceId, newCmd, oldCmd)
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
 	return ds.withTx(ctx, func(tx sqlx.ExtContext) error {
 		// First clear out any existing command queue references for the host
 		_, err := tx.ExecContext(ctx, `
