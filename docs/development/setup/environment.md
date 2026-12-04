@@ -115,11 +115,10 @@ Note from `android/app/build.gradle.kts`: Detekt is explicitly excluded from the
 
 ### Docker and Local Infrastructure
 
-Local development against MySQL, Redis, and object storage is driven by Docker Compose files at the repository root and under `test/`/`tools/`:
+Local development against MySQL, Redis, and object storage is driven by Docker Compose files at the repository root and under `tools/`:
 
 - `docker-compose.yml` — the primary local stack.
 - `docker-compose-redis-cluster.yml` — Redis cluster variant.
-- `test/upgrade/docker-compose.yml` — upgrade-path testing.
 - `tools/test-orbit-mtls/docker-compose.yml` — mTLS orbit testing.
 - `tools/telemetry/docker-compose.yml` — OpenTelemetry/SigNoz-adjacent telemetry stack.
 
