@@ -190,7 +190,6 @@ The repository ships multiple Docker Compose files for different development and
 |---|---|
 | `docker-compose.yml` | Primary local dev stack — MySQL, a second `mysql_test` instance, MailHog/Mailpit/smtp4dev, Redis, SAML IdP, cAdvisor, Prometheus, LocalStack (AWS emulation), and an S3-compatible object store |
 | `docker-compose-redis-cluster.yml` | Six-node Redis cluster topology for testing Redis Cluster mode |
-| `tools/upgrade/docker-compose.yml` | Upgrade-path testing: MySQL, Redis, a pinned `fleetdm/fleet` image, and an osquery container |
 | `tools/test-orbit-mtls/docker-compose.yml` | mTLS testing harness for the orbit agent |
 | `tools/telemetry/docker-compose.yml` | Telemetry/observability stack for local testing |
 | `tools/fleetd-linux/docker-compose.yml` | Linux fleetd agent containers (Ubuntu, Fedora, Debian) for cross-distro agent testing |

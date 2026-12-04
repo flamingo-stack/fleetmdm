@@ -107,13 +107,6 @@ FleetMDM's own configuration is primarily driven by `fleet serve` flags/config f
 | `USE_GOTESTSUM` | unset | Switches `make .run-go-tests` to use `gotestsum` instead of `go test` |
 | `VERSION` | derived from branch/git describe | Embedded into the binary via `-ldflags` (`tools/version-from-branch.sh`) |
 
-#### Upgrade Test Stack (`tools/upgrade/docker-compose.yml`)
-
-| Variable | Default | Purpose |
-|---|---|---|
-| `FLEET_VERSION` | `latest` | Which `fleetdm/fleet` image tag to run against MySQL/Redis in the upgrade-test harness |
-| `ENROLL_SECRET` | `foobar` | Enrollment secret used by the osquery test container |
-
 #### Fleet MCP Server (`tools/fleet-mcp/.env.example`)
 
 | Variable | Required | Purpose |

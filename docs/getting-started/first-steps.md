@@ -11,7 +11,7 @@ If you have not yet installed FleetMDM, go back to `./quick-start.md`. The avail
 
 1. A CLI entrypoint, `server/mdm/nanomdm/cli/cli.go`, used for the Apple MDM/nanoMDM side of the stack.
 2. Shell scripts, including `openframe/scripts/verify.sh` (post-install verification) and `openframe/scripts/test_host_assignments.sh`.
-3. Docker Compose files at the repository root and under `test/` and `tools/`: `docker-compose.yml`, `docker-compose-redis-cluster.yml`, `tools/upgrade/docker-compose.yml`, `tools/test-orbit-mtls/docker-compose.yml`, and `tools/telemetry/docker-compose.yml`.
+3. Docker Compose files at the repository root and under `tools/`: `docker-compose.yml`, `docker-compose-redis-cluster.yml`, `tools/test-orbit-mtls/docker-compose.yml`, and `tools/telemetry/docker-compose.yml`.
 
 ## The First 5 Things To Do After Installation
 
