@@ -8,7 +8,7 @@ Fleet server directly. Instead it runs in **OpenFrame mode**, where it:
 1. Routes every Fleet request through the OpenFrame gateway under the path
    prefix `/tools/agent/fleetmdm-server`.
 2. Authenticates each request with a short-lived **bearer token** that is read
-   from an **encrypted token file** on disk and **refreshed every 5 seconds**.
+   from a **token file** on disk and **refreshed every 5 seconds**.
 3. Runs a **pre-installed, OpenFrame-aware `osqueryd`** binary (orbit's built-in
    auto-update path is disabled) and forwards the OpenFrame flags to it.
 4. Exposes an `orbit uuid` helper command that returns the host hardware UUID.
@@ -31,9 +31,9 @@ All flags live on the `orbit` command in
 | Flag | Env var | Type | Description |
 |------|---------|------|-------------|
 | `--openframe-mode` | `ORBIT_OPENFRAME_MODE` | bool | Master switch. Enables every behavior below. |
-| `--openframe-secret` | `ORBIT_OPENFRAME_SECRET` | string | AES key used to decrypt the token file (and passed to osquery). |
+| `--openframe-secret` | `ORBIT_OPENFRAME_SECRET` | string | AES key of the old encrypted token file format (passed to osquery when set). Ignored for a plain token file; optional, kept so old agents and stored arguments still start (see [Token file formats](#token-file-formats)). |
 | `--openframe-osquery-path` | `ORBIT_OPENFRAME_OSQUERY_PATH` | string | Absolute path to the OpenFrame `osqueryd` binary. **Required** when `--openframe-mode` is set. |
-| `--openframe-token-path` | `ORBIT_OPENFRAME_TOKEN_PATH` | string | Path to the encrypted bearer-token file that the refresher polls. |
+| `--openframe-token-path` | `ORBIT_OPENFRAME_TOKEN_PATH` | string | Path to the bearer-token file that the refresher polls. |
 
 When `--openframe-mode` is enabled, orbit runs with auto-updates **disabled** and
 uses the binary at `--openframe-osquery-path`. If that flag is empty, or the
@@ -82,10 +82,29 @@ four small, single-responsibility types:
 
 | Type | File | Responsibility |
 |------|------|----------------|
-| `OpenframeEncryptionService` | [openframe-encryption-service.go](../../server/service/openframe/openframe-encryption-service.go) | AES-GCM decryption. Base64-decodes the input, splits the GCM nonce from the ciphertext, and calls `gcm.Open`. The cipher key is the `--openframe-secret` value, so its length must be a valid AES key size (16/24/32 bytes). |
-| `OpenframeTokenExtractor` | [openframe-token-extractor.go](../../server/service/openframe/openframe-token-extractor.go) | Reads the encrypted token file and runs it through the encryption service. Returns the plaintext token. |
+| `OpenframeEncryptionService` | [openframe-encryption-service.go](../../server/service/openframe/openframe-encryption-service.go) | AES-GCM decryption of the old token file format. Base64-decodes the input, splits the GCM nonce from the ciphertext, and calls `gcm.Open`. The cipher key is the `--openframe-secret` value, or the built-in legacy key when it is empty, so its length must be a valid AES key size (16/24/32 bytes). |
+| `OpenframeTokenExtractor` | [openframe-token-extractor.go](../../server/service/openframe/openframe-token-extractor.go) | Reads the token file. A plain JWT is returned as is; anything else runs through the encryption service. |
 | `OpenFrameAuthorizationManager` | [openframe_authorization_manager.go](../../server/service/openframe/openframe_authorization_manager.go) | Thread-safe (`sync.RWMutex`) holder of the current token. `NewOpenFrameAuthorizationManagerWithToken` seeds it with the initial value. |
 | `OpenframeTokenRefresher` | [openframe_token_refresher.go](../../server/service/openframe/openframe_token_refresher.go) | A `robfig/cron` job scheduled at `*/5 * * * * *` (every 5 seconds). Extracts the token; if it differs from the current one it calls `UpdateToken`. Empty/extract errors are logged but do not crash the agent. |
+
+### Token file formats
+
+The token file comes in two formats, and the extractor accepts both:
+
+- **Plain** (new agents): the file is exactly a JWT, three base64url parts joined
+  by dots, with no trailing newline. It is used as is and `--openframe-secret` is
+  ignored.
+- **Encrypted** (old agents): `base64(12-byte nonce || AES-256-GCM ciphertext || 16-byte tag)`.
+  It is decrypted with `--openframe-secret`, or, when the flag is empty or
+  missing, with the public key old agents always passed
+  (`12345678901234567890123456789012`), which the fork carries itself.
+
+Anything that is not exactly a JWT goes through decryption; a failed decrypt is
+an error and never falls back to treating the file as plain.
+
+`--openframe-secret` stays an accepted flag and must never be removed: urfave/cli
+(orbit) and gflags (osquery) exit on an unknown flag, and old agents and stored
+service arguments keep passing it.
 
 ### Error-log throttling
 
@@ -155,7 +174,9 @@ When OpenFrame mode is on, orbit appends OpenFrame flags to the osquery runner
 
 ```go
 options = append(options, osquery.WithFlags([]string{"--openframe-mode", "true"}))
-options = append(options, osquery.WithFlags([]string{"--openframe-secret", c.String("openframe-secret")}))
+if secret := c.String("openframe-secret"); secret != "" {
+    options = append(options, osquery.WithFlags([]string{"--openframe-secret", secret}))
+}
 options = append(options, osquery.WithFlags([]string{"--openframe-token-path", c.String("openframe-token-path")}))
 ```
 
@@ -163,6 +184,9 @@ options = append(options, osquery.WithFlags([]string{"--openframe-token-path", c
 > build** referenced by `--openframe-osquery-path`. A stock upstream `osqueryd`
 > does not recognize them. This is why OpenFrame mode requires a custom osquery
 > binary and disables orbit's auto-update path.
+
+`--openframe-secret` is passed to osquery only when it is set: osquery falls back
+to the same built-in key, so an empty value is left out instead of passed.
 
 `--openframe-secret` is the AES key for the token file, so it must never reach
 orbit's log: orbit's stderr is copied into the OpenFrame client log and shipped to
@@ -213,8 +237,8 @@ host API (see [api-expose-osquery-host-id.md](api-expose-osquery-host-id.md)).
 | `orbit/pkg/osquery/osquery.go` | `start osqueryd` log line uses the command without the secret |
 | `orbit/pkg/osquery/openframe_command.go` | `Runner.loggableCommand()`: osqueryd command without `--openframe-secret` and its value (+ `openframe_command_test.go`) |
 | `server/service/orbit_client.go` | `openFrameMode` / `authManager` fields, `/tools/agent/fleetmdm-server` URL prefix, bearer-header injection |
-| `server/service/openframe/openframe-encryption-service.go` | AES-GCM decryption |
-| `server/service/openframe/openframe-token-extractor.go` | Read + decrypt token file |
+| `server/service/openframe/openframe-encryption-service.go` | AES-GCM decryption, built-in legacy key |
+| `server/service/openframe/openframe-token-extractor.go` | Read token file: plain JWT as is, else decrypt |
 | `server/service/openframe/openframe_authorization_manager.go` | Thread-safe token holder |
 | `server/service/openframe/openframe_machine_id_provider.go` | Cached reader of the shared OpenFrame `machine_id` file |
 | `server/service/openframe/openframe_token_refresher.go` | 5-second cron token refresh |
@@ -228,14 +252,13 @@ repo). A minimal OpenFrame-mode invocation looks like:
 ```bash
 orbit \
   --openframe-mode \
-  --openframe-secret "$OPENFRAME_AES_KEY" \
   --openframe-osquery-path /opt/openframe/osqueryd \
-  --openframe-token-path /var/lib/openframe/token.enc \
+  --openframe-token-path /var/lib/openframe/token \
   --fleet-url https://<tenant>.openframe.ai
 ```
 
-The encrypted token file and AES secret are provisioned by the OpenFrame agent
-onboarding flow; orbit only consumes them.
+The token file is provisioned by the OpenFrame agent onboarding flow; orbit only
+consumes it.
 
 ## Rebase notes
 

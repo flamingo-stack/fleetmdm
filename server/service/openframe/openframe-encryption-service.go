@@ -9,12 +9,18 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// legacyTokenKey is the public key old agents pass as --openframe-secret to encrypt the token file.
+const legacyTokenKey = "12345678901234567890123456789012"
+
 type OpenframeEncryptionService struct {
 	encryptionKey   string
 	decryptErrCount int
 }
 
 func NewOpenframeEncryptionService(encryptionKey string) *OpenframeEncryptionService {
+	if encryptionKey == "" {
+		encryptionKey = legacyTokenKey
+	}
 	return &OpenframeEncryptionService{
 		encryptionKey: encryptionKey,
 	}

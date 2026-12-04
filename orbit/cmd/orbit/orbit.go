@@ -263,7 +263,7 @@ func main() {
 		},
 		&cli.StringFlag{
 			Name:    "openframe-secret",
-			Usage:   "OpenFrame secret for authentication",
+			Usage:   "Key of the old encrypted token file format; ignored for a plain token file (kept for old agents)",
 			EnvVars: []string{"ORBIT_OPENFRAME_SECRET"},
 		},
 		&cli.StringFlag{
@@ -1537,7 +1537,9 @@ func orbitAction(c *cli.Context) error {
 	// Add OpenFrame parameters if enabled
 	if c.Bool("openframe-mode") {
 		options = append(options, osquery.WithFlags([]string{"--openframe-mode", "true"}))
-		options = append(options, osquery.WithFlags([]string{"--openframe-secret", c.String("openframe-secret")}))
+		if secret := c.String("openframe-secret"); secret != "" {
+			options = append(options, osquery.WithFlags([]string{"--openframe-secret", secret}))
+		}
 		options = append(options, osquery.WithFlags([]string{"--openframe-token-path", c.String("openframe-token-path")}))
 	}
 	// <<< OPENFRAME(agent-openframe-mode)

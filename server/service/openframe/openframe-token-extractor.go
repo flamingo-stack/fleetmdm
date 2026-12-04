@@ -2,9 +2,12 @@ package openframe
 
 import (
 	"os"
+	"regexp"
 
 	"github.com/rs/zerolog/log"
 )
+
+var plainJWT = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$`)
 
 type OpenframeTokenExtractor struct {
 	encryptionService *OpenframeEncryptionService
@@ -30,6 +33,11 @@ func (te *OpenframeTokenExtractor) ExtractToken() (string, error) {
 		return "", err
 	}
 	te.readErrCount = 0
+
+	// A plain token file holds the JWT itself; anything else is the old encrypted format.
+	if plainJWT.Match(encryptedData) {
+		return string(encryptedData), nil
+	}
 
 	decryptedData, err := te.encryptionService.Decrypt(string(encryptedData))
 	if err != nil {

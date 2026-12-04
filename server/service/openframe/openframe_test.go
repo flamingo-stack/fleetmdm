@@ -154,6 +154,32 @@ func TestExtractToken(t *testing.T) {
 	})
 }
 
+func TestExtractTokenFormats(t *testing.T) {
+	const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZ2VudCJ9.c2lnbmF0dXJlLV8"
+
+	t.Run("plain JWT is used as is, whatever the key", func(t *testing.T) {
+		te := NewOpenframeTokenExtractor(NewOpenframeEncryptionService("wrong-key"), writeTokenFile(t, jwt))
+		token, err := te.ExtractToken()
+		require.NoError(t, err)
+		require.Equal(t, jwt, token)
+	})
+
+	t.Run("old encrypted file decrypts with the built-in key when no key is given", func(t *testing.T) {
+		te := NewOpenframeTokenExtractor(NewOpenframeEncryptionService(""), writeTokenFile(t, encryptForTest(t, legacyTokenKey, []byte(jwt))))
+		token, err := te.ExtractToken()
+		require.NoError(t, err)
+		require.Equal(t, jwt, token)
+	})
+
+	t.Run("a file that is not exactly a JWT is never used as plain", func(t *testing.T) {
+		for _, contents := range []string{jwt + "\n", " " + jwt, "a.b", "a.b.c.d", "a..c", "a.b.c=", "plain-token"} {
+			te := NewOpenframeTokenExtractor(NewOpenframeEncryptionService(""), writeTokenFile(t, contents))
+			_, err := te.ExtractToken()
+			require.Error(t, err, contents)
+		}
+	})
+}
+
 func TestAuthorizationManager(t *testing.T) {
 	t.Run("starts empty", func(t *testing.T) {
 		m := NewOpenFrameAuthorizationManager()
