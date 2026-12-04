@@ -107,7 +107,7 @@ FleetMDM's own configuration is primarily driven by `fleet serve` flags/config f
 | `USE_GOTESTSUM` | unset | Switches `make .run-go-tests` to use `gotestsum` instead of `go test` |
 | `VERSION` | derived from branch/git describe | Embedded into the binary via `-ldflags` (`tools/version-from-branch.sh`) |
 
-#### Upgrade Test Stack (`test/upgrade/docker-compose.yml`)
+#### Upgrade Test Stack (`tools/upgrade/docker-compose.yml`)
 
 | Variable | Default | Purpose |
 |---|---|---|

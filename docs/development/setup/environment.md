@@ -119,7 +119,7 @@ Local development against MySQL, Redis, and object storage is driven by Docker C
 
 - `docker-compose.yml` — the primary local stack.
 - `docker-compose-redis-cluster.yml` — Redis cluster variant.
-- `test/upgrade/docker-compose.yml` — upgrade-path testing.
+- `tools/upgrade/docker-compose.yml` — upgrade-path testing.
 - `tools/test-orbit-mtls/docker-compose.yml` — mTLS orbit testing.
 - `tools/telemetry/docker-compose.yml` — OpenTelemetry/SigNoz-adjacent telemetry stack.
 
