@@ -10,6 +10,8 @@ type OpenframeDiskEncryption struct {
 	Required bool `db:"required"`
 	// EverRequired stays true after the requirement is lifted.
 	EverRequired bool `db:"ever_required"`
+	// KeyReplaced is true while fleetd has to replace the host's recovery key: someone read it out to unlock the PC.
+	KeyReplaced bool `db:"key_replaced"`
 }
 
 // OpenframeWindowsDiskEncryptionEnabled reports whether the BitLocker requirement of a Windows host is its own instead

@@ -63,7 +63,7 @@ func (svc *Service) openframeDiskEncryptionConfigured(ctx context.Context, host 
 	if err != nil {
 		return false, ctxerr.Wrap(ctx, err, "read the host's disk encryption requirement")
 	}
-	return asked.Required, nil
+	return asked.Required || asked.KeyReplaced, nil
 }
 
 // openframeAcceptsDiskEncryptionKey reports whether the host's key is stored. In OpenFrame mode the key of a Windows

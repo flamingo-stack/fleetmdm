@@ -102,9 +102,11 @@ func (ds *Datastore) openframeLiftDiskEncryption(ctx context.Context, hosts []op
 func (ds *Datastore) OpenframeHostDiskEncryption(ctx context.Context, host *fleet.Host) (fleet.OpenframeDiskEncryption, error) {
 	var asked fleet.OpenframeDiskEncryption
 	err := sqlx.GetContext(ctx, ds.reader(ctx), &asked, `
-		SELECT required, TRUE AS ever_required
+		SELECT required, TRUE AS ever_required,
+			EXISTS (SELECT 1 FROM host_disk_encryption_keys
+				WHERE host_id = ? AND base64_encrypted != '' AND decryptable = 0) AS key_replaced
 		FROM openframe_host_disk_encryption
-		WHERE host_id = ? AND team_id <=> ?`, host.ID, host.TeamID)
+		WHERE host_id = ? AND team_id <=> ?`, host.ID, host.ID, host.TeamID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fleet.OpenframeDiskEncryption{}, ctxerr.Wrap(ctx, err, "read the host's disk encryption requirement")
 	}
