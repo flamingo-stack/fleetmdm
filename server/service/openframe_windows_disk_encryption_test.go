@@ -105,6 +105,7 @@ func TestOpenframeDiskEncryptionNotification(t *testing.T) {
 		{"required", openframe, fleet.OpenframeDiskEncryption{Required: true, EverRequired: true}, false, true, true},
 		{"not required", openframe, fleet.OpenframeDiskEncryption{}, false, true, false},
 		{"lifted", openframe, fleet.OpenframeDiskEncryption{EverRequired: true}, false, true, false},
+		{"lifted, key read out to unlock", openframe, fleet.OpenframeDiskEncryption{EverRequired: true, KeyReplaced: true}, false, true, true},
 		{"the team's setting does not count", openframe, fleet.OpenframeDiskEncryption{}, true, true, false},
 		{"required but not in MDM", openframe, fleet.OpenframeDiskEncryption{Required: true, EverRequired: true}, false, false, false},
 		{"upstream", t.Context(), fleet.OpenframeDiskEncryption{}, true, true, true},
@@ -126,6 +127,33 @@ func TestOpenframeDiskEncryptionNotification(t *testing.T) {
 	askedErr = errors.New("database is down")
 	_, err = notify(openframe, true, true)
 	require.ErrorIs(t, err, askedErr)
+}
+
+func TestOpenframeDiskEncryptionNotificationReplacesUnlockKey(t *testing.T) {
+	ds := new(mock.Store)
+	svc := &Service{ds: ds, logger: slog.New(slog.DiscardHandler)}
+	ds.OpenframeHostDiskEncryptionFunc = func(context.Context, *fleet.Host) (fleet.OpenframeDiskEncryption, error) {
+		return fleet.OpenframeDiskEncryption{Required: true, EverRequired: true, KeyReplaced: true}, nil
+	}
+	var key *fleet.HostDiskEncryptionKey
+	ds.GetHostDiskEncryptionKeyFunc = func(context.Context, uint) (*fleet.HostDiskEncryptionKey, error) {
+		return key, nil
+	}
+	appConfig := &fleet.AppConfig{MDM: fleet.MDM{WindowsEnabledAndConfigured: true}}
+	notify := func() bool {
+		host := &fleet.Host{ID: 1, Platform: "windows", OsqueryHostID: new("osq"), DiskEncryptionEnabled: new(true)}
+		notifs := &fleet.OrbitConfigNotifications{}
+		err := svc.setDiskEncryptionNotifications(fleet.NewOpenframeModeContext(t.Context()), notifs, host, appConfig, false, true,
+			&fleet.HostMDM{Enrolled: true})
+		require.NoError(t, err)
+		return notifs.EnforceBitLockerEncryption
+	}
+
+	key = &fleet.HostDiskEncryptionKey{HostID: 1, Base64Encrypted: "old", Decryptable: new(false)}
+	require.True(t, notify(), "fleetd of an encrypted PC is told to rotate the key that was read out")
+
+	key = &fleet.HostDiskEncryptionKey{HostID: 1, Base64Encrypted: "new", Decryptable: new(true)}
+	require.False(t, notify(), "the new key ends it")
 }
 
 func TestOpenframeDiskEncryptionKeyAccepted(t *testing.T) {

@@ -201,3 +201,49 @@ func TestOpenframeWindowsUnlockNotQueued(t *testing.T) {
 
 	require.Zero(t, f.count(t, `SELECT COUNT(*) FROM host_mdm_actions WHERE unlock_ref IS NOT NULL`))
 }
+
+func TestOpenframeReplaceWindowsRecoveryKey(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	ctx := t.Context()
+	locked, other := f.host(t, "rk-locked", "uuid-rk-locked", f.teamA.ID), f.host(t, "rk-other", "uuid-rk-other", f.teamA.ID)
+	failed := f.host(t, "rk-failed", "uuid-rk-failed", f.teamA.ID)
+	ctxA := openframeDiskEncryptionCtx(ctx, f.teamA.ID)
+	_, err := f.ds.OpenframeSetHostsDiskEncryption(ctxA, []uint{locked.ID, other.ID, failed.ID}, true)
+	require.NoError(t, err)
+	for _, h := range []*fleet.Host{locked, other} {
+		_, err := f.ds.SetOrUpdateHostDiskEncryptionKey(ctx, h, "old-"+h.Hostname, "", new(true))
+		require.NoError(t, err)
+	}
+	_, err = f.ds.SetOrUpdateHostDiskEncryptionKey(ctx, failed, "", "no TPM", nil)
+	require.NoError(t, err)
+
+	stored, err := f.ds.GetHostDiskEncryptionKey(ctx, locked.ID)
+	require.NoError(t, err)
+	time.Sleep(10 * time.Millisecond)
+	require.NoError(t, f.ds.OpenframeReplaceWindowsRecoveryKey(ctx, locked.ID))
+	key, err := f.ds.GetHostDiskEncryptionKey(ctx, locked.ID)
+	require.NoError(t, err)
+	require.Equal(t, new(false), key.Decryptable)
+	require.Equal(t, stored.UpdatedAt, key.UpdatedAt, "the key keeps the time it was stored")
+	require.Equal(t, "old-rk-locked", key.Base64Encrypted, "the key stays readable until fleetd replaces it")
+	asked, err := f.ds.OpenframeHostDiskEncryption(ctx, locked)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryption{Required: true, EverRequired: true, KeyReplaced: true}, asked)
+
+	otherKey, err := f.ds.GetHostDiskEncryptionKey(ctx, other.ID)
+	require.NoError(t, err)
+	require.Equal(t, new(true), otherKey.Decryptable, "only the unlocked host's key")
+	f.requireAsked(t, other, true, true)
+
+	require.NoError(t, f.ds.OpenframeReplaceWindowsRecoveryKey(ctx, failed.ID))
+	f.requireAsked(t, failed, true, true)
+	missing := f.host(t, "rk-nokey", "uuid-rk-nokey", f.teamA.ID)
+	require.NoError(t, f.ds.OpenframeReplaceWindowsRecoveryKey(ctx, missing.ID), "a host without a key is left alone")
+
+	_, err = f.ds.SetOrUpdateHostDiskEncryptionKey(ctx, locked, "new-rk-locked", "", new(true))
+	require.NoError(t, err)
+	key, err = f.ds.GetHostDiskEncryptionKey(ctx, locked.ID)
+	require.NoError(t, err)
+	require.Equal(t, new(true), key.Decryptable, "the key fleetd sends after the unlock ends the replacement")
+	f.requireAsked(t, locked, true, true)
+}

@@ -35,8 +35,8 @@ stays readable after a re-enrollment, so NULL in `key_stored_at` does not mean t
 ## What follows it
 
 - **fleetd** (`setDiskEncryptionNotifications`): a required host that is in MDM gets `EnforceBitLockerEncryption`
-  under upstream's conditions; any other host does not, whatever the team's setting is. Lifting never turns
-  BitLocker off.
+  under upstream's conditions; any other host does not, whatever the team's setting is, except a host whose key was read
+  out to unlock it after a lock (`KeyReplaced`, [windows-lock.md](windows-lock.md)). Lifting never turns BitLocker off.
 - **The key** (`SetOrUpdateDiskEncryptionKey`): stored for a host that was ever required, also after the requirement
   was lifted or the host left MDM. On a drive that was already encrypted fleetd removes the other recovery keys before
   it sends the new one, so a dropped key would leave none that opens the drive. Outside MDM only a key is taken: an
