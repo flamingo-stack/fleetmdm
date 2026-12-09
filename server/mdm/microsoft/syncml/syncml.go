@@ -178,13 +178,13 @@ const (
 	DiskEncryptionProfileRestrictionErrMsg = "Couldn't add. The configuration profile can't include BitLocker settings."
 )
 
-// Supported MS-MDE2 enrollment versions
-var SupportedEnrollmentVersions = []string{"4.0", "5.0", "6.0", "7.0"}
-
 // MS-MDE2 Message constants
 const (
 	// Default MS-MDE2 enrollment protocol version
 	EnrollmentVersionV4 = "4.0"
+	// >>> OPENFRAME(windows-mdm-discovery-version): upstream discovery version compatibility — openframe/docs/windows-profile-assignment.md
+	MinSupportedEnrollmentVersion = EnrollmentVersionV4
+	// <<< OPENFRAME(windows-mdm-discovery-version)
 
 	// xsi:nil indicates value is not present
 	DefaultStateXSI = "true"

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,11 @@ const (
 	WINDOWS_SCEP_LOC_URI_PART = "/Vendor/MSFT/ClientCertificateInstall/SCEP"
 	WindowsMDMAuthNoncePrefix = "mwenonce:"
 )
+
+// >>> OPENFRAME(windows-mdm-discovery-version): require a numeric dotted request version — openframe/docs/windows-profile-assignment.md
+var windowsMDMDiscoveryVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)+$`)
+
+// <<< OPENFRAME(windows-mdm-discovery-version)
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////
 // MS-MDE2 XML types used by the SOAP protocol
@@ -153,18 +159,13 @@ func (req *SoapRequest) IsValidDiscoveryMsg() error {
 		return errors.New("invalid discover message: XMLNS")
 	}
 
-	// Check if the request version is one of the defined enrollment versions
-	versionFound := false
-	for _, v := range syncml.SupportedEnrollmentVersions {
-		if req.Body.Discover.Request.RequestVersion == v {
-			versionFound = true
-			break
-		}
+	// >>> OPENFRAME(windows-mdm-discovery-version): accept discovery requests from newer Windows clients — openframe/docs/windows-profile-assignment.md
+	requestVersion := req.Body.Discover.Request.RequestVersion
+	if !windowsMDMDiscoveryVersion.MatchString(requestVersion) || !IsAtLeastVersion(requestVersion, syncml.MinSupportedEnrollmentVersion) {
+		return fmt.Errorf("invalid discover message: Request.RequestVersion=%q must be a version at least %s",
+			requestVersion, syncml.MinSupportedEnrollmentVersion)
 	}
-	if !versionFound {
-		return fmt.Errorf("invalid discover message: Request.RequestVersion=%q not in supported versions %v",
-			req.Body.Discover.Request.RequestVersion, syncml.SupportedEnrollmentVersions)
-	}
+	// <<< OPENFRAME(windows-mdm-discovery-version)
 
 	// Traverse the AuthPolicies slice and check for valid values
 	isInvalidAuth := true

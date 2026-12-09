@@ -2,6 +2,8 @@
 
 Shared Fleet exposes a tenant-pinned Free API under `/api/v1/fleet/openframe/windows_profiles`. OpenFrame resolves the selected organizations to Fleet host IDs. Fleet applies a profile only to the same-tenant Windows hosts assigned to it, and only while they are enrolled in Windows MDM. An empty selection applies to zero devices. A newly enrolled host receives a profile after OpenFrame updates the recipient list.
 
+Windows MDM discovery accepts numeric dotted client versions from 4.0 onward, including the 9.0 sent by Windows 11 25H2. Fleet still returns its supported enrollment version 4.0. [Upstream compatibility fix](https://github.com/fleetdm/fleet/releases/tag/fleet-v4.89.1)
+
 | Method and suffix | Request | Response |
 |---|---|---|
 | `POST /` | `{profile_uuid?, name, syncml, host_ids}` | `{profile_uuid, name}` |

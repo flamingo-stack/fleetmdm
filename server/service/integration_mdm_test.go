@@ -8270,8 +8270,10 @@ func (s *integrationMDMTestSuite) TestOrbitConfigNudgeSettings() {
 
 func (s *integrationMDMTestSuite) TestValidDiscoveryRequest() {
 	t := s.T()
-	// Preparing the Discovery Request message. We are testing all versions Fleet claims to support
-	for _, requestVersion := range syncml.SupportedEnrollmentVersions {
+	// >>> OPENFRAME(windows-mdm-discovery-version): exercise representative supported versions — openframe/docs/windows-profile-assignment.md
+	requestVersions := []string{syncml.MinSupportedEnrollmentVersion, "5.0", "6.0", "7.0", "9.0"}
+	// <<< OPENFRAME(windows-mdm-discovery-version)
+	for _, requestVersion := range requestVersions {
 		requestBytes := []byte(`
 		 <s:Envelope xmlns:a="http://www.w3.org/2005/08/addressing" xmlns:s="http://www.w3.org/2003/05/soap-envelope">
 		   <s:Header>
