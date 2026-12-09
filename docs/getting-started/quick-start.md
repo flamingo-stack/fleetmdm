@@ -117,7 +117,6 @@ This is the same step `make serve` relies on implicitly via the dev workflow; se
 Besides the default `docker-compose.yml`, this repository also ships:
 
 - `docker-compose-redis-cluster.yml` — a 6-node Redis Cluster topology for testing Redis Cluster mode instead of single-node Redis.
-- `test/upgrade/docker-compose.yml` — a minimal MySQL + Redis + `fleetdm/fleet` image + `osquery` stack used for upgrade testing.
 - `tools/test-orbit-mtls/docker-compose.yml` and `tools/telemetry/docker-compose.yml` — focused stacks for mTLS-orbit testing and telemetry, respectively.
 
 For a GitOps-driven configuration workflow instead of manual UI/CLI setup, see `./how-to/manage-fleet-configuration-with-gitops.md`. For deploying with Docker Compose beyond this local quick start, see `./how-to/deploy-fleet-with-docker-compose.md`. For Kubernetes, this repository publishes a Helm chart (`charts/fleet`, released as `oci://ghcr.io/flamingo-stack/fleetmdm/helm-charts/fleet`) — see `./how-to/deploy-fleet-on-kubernetes.md`.

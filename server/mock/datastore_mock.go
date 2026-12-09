@@ -878,6 +878,8 @@ type OpenframeQueueWindowsUnlockFunc func(ctx context.Context, hostID uint, scri
 
 type OpenframeHostMDMActionRefsFunc func(ctx context.Context, hostID uint) (fleet.OpenframeHostMDMActionRefs, error)
 
+type OpenframeReplaceWindowsRecoveryKeyFunc func(ctx context.Context, hostID uint) error
+
 type OpenframeLockWindowsHostViaScriptFunc func(ctx context.Context, request *fleet.HostScriptRequestPayload, expected fleet.OpenframeHostMDMActionRefs) error
 
 type OpenframeRefuseSharedHardwareUUIDFunc func(ctx context.Context, hostID uint, hardwareUUID string) error
@@ -3455,6 +3457,9 @@ type DataStore struct {
 
 	OpenframeHostMDMActionRefsFunc        OpenframeHostMDMActionRefsFunc
 	OpenframeHostMDMActionRefsFuncInvoked bool
+
+	OpenframeReplaceWindowsRecoveryKeyFunc        OpenframeReplaceWindowsRecoveryKeyFunc
+	OpenframeReplaceWindowsRecoveryKeyFuncInvoked bool
 
 	OpenframeLockWindowsHostViaScriptFunc        OpenframeLockWindowsHostViaScriptFunc
 	OpenframeLockWindowsHostViaScriptFuncInvoked bool
@@ -8390,6 +8395,13 @@ func (s *DataStore) OpenframeHostMDMActionRefs(ctx context.Context, hostID uint)
 	s.OpenframeHostMDMActionRefsFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeHostMDMActionRefsFunc(ctx, hostID)
+}
+
+func (s *DataStore) OpenframeReplaceWindowsRecoveryKey(ctx context.Context, hostID uint) error {
+	s.mu.Lock()
+	s.OpenframeReplaceWindowsRecoveryKeyFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeReplaceWindowsRecoveryKeyFunc(ctx, hostID)
 }
 
 func (s *DataStore) OpenframeLockWindowsHostViaScript(ctx context.Context, request *fleet.HostScriptRequestPayload, expected fleet.OpenframeHostMDMActionRefs) error {

@@ -1270,6 +1270,8 @@ type Datastore interface {
 	// OpenframeLockWindowsHostViaScript queues the lock script of a Windows host as LockHostViaScript does, if the host's
 	// references are still the expected ones, and refuses it otherwise.
 	OpenframeLockWindowsHostViaScript(ctx context.Context, request *HostScriptRequestPayload, expected OpenframeHostMDMActionRefs) error
+	// OpenframeReplaceWindowsRecoveryKey marks the host's current recovery key as one fleetd has to replace.
+	OpenframeReplaceWindowsRecoveryKey(ctx context.Context, hostID uint) error
 	// <<< OPENFRAME(windows-lock)
 
 	// >>> OPENFRAME(enroll-machine-identity)

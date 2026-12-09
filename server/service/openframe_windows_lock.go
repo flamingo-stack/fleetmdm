@@ -28,6 +28,8 @@ var (
 		"Lock needs BitLocker. Fleet has no recovery key it can read for this PC, so a locked PC couldn't be started again.")
 	errOpenframeLockNoScripts = fleet.NewInvalidArgumentError("host_id",
 		"Can't lock the host because fleetd doesn't run scripts on it.")
+	errOpenframeLockKeyReplaced = fleet.NewInvalidArgumentError("host_id",
+		"The PC's recovery key is being replaced after its last unlock. Lock it once fleetd has sent the new key.")
 )
 
 // OpenframeLockWindowsHost queues the lock of a Windows host: a script that forces the system drive into BitLocker
@@ -47,6 +49,7 @@ func (svc *Service) OpenframeLockWindowsHost(ctx context.Context, hostID uint, m
 		return false, err
 	}
 
+	message = strings.ReplaceAll(message, "\r\n", "\n")
 	if err := openframeValidateWindowsLockMessage(message); err != nil {
 		return false, ctxerr.Wrap(ctx, err)
 	}
@@ -107,8 +110,8 @@ func openframeValidateWindowsLockMessage(message string) error {
 		return fleet.NewInvalidArgumentError("message",
 			"The message can have up to "+strconv.Itoa(fleet.OpenframeWindowsLockMessageMaxLength)+" characters.")
 	}
-	if strings.IndexFunc(message, unicode.IsControl) >= 0 {
-		return fleet.NewInvalidArgumentError("message", "The message can't have line breaks or other control characters.")
+	if strings.IndexFunc(message, func(r rune) bool { return r != '\n' && unicode.IsControl(r) }) >= 0 {
+		return fleet.NewInvalidArgumentError("message", "The message can't have control characters other than line breaks.")
 	}
 	return nil
 }
@@ -134,6 +137,9 @@ func (svc *Service) openframeWindowsRecoveryKeyHash(ctx context.Context, host *f
 	if err != nil || recoveryKey == "" {
 		svc.logger.WarnContext(ctx, "the host's BitLocker recovery key can't be decrypted, not locking", "host_id", host.ID, "err", err)
 		return "", ctxerr.Wrap(ctx, errOpenframeLockNoKey)
+	}
+	if key.Decryptable != nil && !*key.Decryptable {
+		return "", ctxerr.Wrap(ctx, errOpenframeLockKeyReplaced)
 	}
 	sum := sha256.Sum256([]byte(recoveryKey))
 	return hex.EncodeToString(sum[:]), nil
@@ -167,6 +173,10 @@ func (svc *Service) openframeRecordWindowsLockResult(ctx context.Context, host *
 			HostID: host.ID, HostDisplayName: host.DisplayName(), HostPlatform: host.Platform, ExitCode: int(*result.ExitCode),
 		}
 	case action == "unlock_ref" && succeeded:
+		if err := svc.ds.OpenframeReplaceWindowsRecoveryKey(context.WithoutCancel(ctx), host.ID); err != nil {
+			svc.logger.ErrorContext(ctx, "failed to mark the recovery key of an unlocked Windows host to be replaced", "host_id", host.ID, "err", err)
+			ctxerr.Handle(ctx, err)
+		}
 		activity = fleet.ActivityTypeUnlockedHost{HostID: host.ID, HostDisplayName: host.DisplayName(), HostPlatform: host.Platform}
 	case action == "unlock_ref" && *result.ExitCode != fleet.OpenframeWindowsUnlockNotRestarted:
 		activity = fleet.ActivityTypeOpenframeUnlockFailedHost{
@@ -249,7 +259,7 @@ exit 0
 const openframeWindowsLockScriptTemplate = `$ErrorActionPreference = 'Stop'
 $lockId = '{{LOCK_ID}}'
 $keyHash = '{{KEY_HASH}}'
-$message = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{{MESSAGE}}'))
+$message = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{{MESSAGE}}')) -split "\r?\n") -join [Environment]::NewLine
 $unlockCommand = '{{UNLOCK_COMMAND}}'
 ` + openframeWindowsLockCommon + `
 $root = Get-ItemProperty -Path $rootKey -ErrorAction SilentlyContinue

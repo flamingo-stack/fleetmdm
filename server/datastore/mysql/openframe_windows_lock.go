@@ -174,4 +174,14 @@ func (ds *Datastore) OpenframeQueueWindowsUnlock(ctx context.Context, hostID uin
 	return queued, err
 }
 
+// OpenframeReplaceWindowsRecoveryKey marks the host's current recovery key as not decryptable, which makes fleetd of the
+// host replace it: the PC is encrypted without a key Fleet can read, so it is told to enforce BitLocker and rotates the
+// key on the already encrypted drive. The new key it sends is stored as decryptable. updated_at stays the time the key
+// was stored.
+func (ds *Datastore) OpenframeReplaceWindowsRecoveryKey(ctx context.Context, hostID uint) error {
+	_, err := ds.writer(ctx).ExecContext(ctx, `UPDATE host_disk_encryption_keys SET decryptable = 0, updated_at = updated_at
+		WHERE host_id = ? AND base64_encrypted != ''`, hostID)
+	return ctxerr.Wrap(ctx, err, "mark the host's recovery key to be replaced")
+}
+
 // <<< OPENFRAME(windows-lock)

@@ -48,6 +48,8 @@ type openframeWindowsLockFixture struct {
 
 	statusOnPrimary bool
 	activities      []activity_api.ActivityDetails
+	replacedKeys    []uint
+	replaceErr      error
 }
 
 func newOpenframeWindowsLockFixture(t *testing.T) *openframeWindowsLockFixture {
@@ -95,6 +97,10 @@ func newOpenframeWindowsLockFixture(t *testing.T) *openframeWindowsLockFixture {
 	f.ds.OpenframeHostMDMActionRefsFunc = func(_ context.Context, hostID uint) (fleet.OpenframeHostMDMActionRefs, error) {
 		require.Equal(t, f.host.ID, hostID)
 		return f.refs, nil
+	}
+	f.ds.OpenframeReplaceWindowsRecoveryKeyFunc = func(_ context.Context, hostID uint) error {
+		f.replacedKeys = append(f.replacedKeys, hostID)
+		return f.replaceErr
 	}
 	f.ds.OpenframeLockWindowsHostViaScriptFunc = func(_ context.Context, request *fleet.HostScriptRequestPayload, expected fleet.OpenframeHostMDMActionRefs) error {
 		f.request, f.expected = request, expected
@@ -158,6 +164,33 @@ func TestOpenframeLockWindowsHostMessageLength(t *testing.T) {
 	require.Contains(t, f.request.ScriptContents, "FromBase64String('')")
 }
 
+func TestOpenframeLockWindowsHostMessageLineBreaks(t *testing.T) {
+	f := newOpenframeWindowsLockFixture(t)
+	locked, err := f.lock("This laptop belongs to Northwind Logistics.\r\nIf you found it, please call +1 555 0142.")
+	require.NoError(t, err)
+	require.True(t, locked)
+	sent := base64.StdEncoding.EncodeToString([]byte("This laptop belongs to Northwind Logistics.\nIf you found it, please call +1 555 0142."))
+	require.Contains(t, f.request.ScriptContents, "FromBase64String('"+sent+"')) -split", "a Windows line break is sent as one")
+	require.Contains(t, f.request.ScriptContents, `-split "\r?\n") -join [Environment]::NewLine`,
+		"the policy gets the lines joined with Windows line breaks")
+
+	f = newOpenframeWindowsLockFixture(t)
+	_, err = f.lock(strings.Repeat("a\n", fleet.OpenframeWindowsLockMessageMaxLength/2))
+	require.NoError(t, err, "a line break counts as one character")
+
+	f = newOpenframeWindowsLockFixture(t)
+	_, err = f.lock(strings.Repeat("a\r\n", fleet.OpenframeWindowsLockMessageMaxLength/2))
+	require.NoError(t, err, "a Windows line break counts as one character")
+}
+
+func TestOpenframeLockWindowsHostKeyReplacedAgain(t *testing.T) {
+	f := newOpenframeWindowsLockFixture(t)
+	f.key.Decryptable = new(true)
+	locked, err := f.lock("")
+	require.NoError(t, err)
+	require.True(t, locked, "the new key fleetd sent after the unlock locks the PC again")
+}
+
 func TestOpenframeLockWindowsHostRefused(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -167,7 +200,9 @@ func TestOpenframeLockWindowsHostRefused(t *testing.T) {
 		msg     string
 	}{
 		{"message too long", strings.Repeat("a", fleet.OpenframeWindowsLockMessageMaxLength+1), nil, http.StatusUnprocessableEntity, "up to 240 characters"},
-		{"message with a line break", "call\nme", nil, http.StatusUnprocessableEntity, "line breaks"},
+		{"message with a tab", "call\tme", nil, http.StatusUnprocessableEntity, "other than line breaks"},
+		{"message with a lone carriage return", "call\rme", nil, http.StatusUnprocessableEntity, "other than line breaks"},
+		{"message too long with its line breaks", strings.Repeat("a\n", fleet.OpenframeWindowsLockMessageMaxLength/2) + "a", nil, http.StatusUnprocessableEntity, "up to 240 characters"},
 		{"message not UTF-8", "\xff", nil, http.StatusUnprocessableEntity, "up to 240 characters"},
 		{"scripts off in fleetd", "", func(f *openframeWindowsLockFixture) { f.host.ScriptsEnabled = new(false) }, http.StatusUnprocessableEntity, "doesn't run scripts"},
 		{"scripts unknown", "", func(f *openframeWindowsLockFixture) { f.host.ScriptsEnabled = nil }, http.StatusUnprocessableEntity, "doesn't run scripts"},
@@ -192,6 +227,9 @@ func TestOpenframeLockWindowsHostRefused(t *testing.T) {
 		{"key with a client error only", "", func(f *openframeWindowsLockFixture) {
 			f.key = &fleet.HostDiskEncryptionKey{HostID: 1, ClientError: "no TPM"}
 		}, http.StatusUnprocessableEntity, "Lock needs BitLocker"},
+		{"key read out to unlock and not replaced yet", "", func(f *openframeWindowsLockFixture) {
+			f.key.Decryptable = new(false)
+		}, http.StatusUnprocessableEntity, "being replaced"},
 		{"key not decryptable", "", func(f *openframeWindowsLockFixture) {
 			f.key = &fleet.HostDiskEncryptionKey{HostID: 1, Base64Encrypted: base64.StdEncoding.EncodeToString([]byte("not cms"))}
 		}, http.StatusUnprocessableEntity, "Lock needs BitLocker"},
@@ -318,8 +356,22 @@ func TestOpenframeWindowsLockResultActivities(t *testing.T) {
 			}
 			f.impl.openframeRecordWindowsLockResult(ctx, tc.host, tc.action, tc.result)
 			require.Equal(t, tc.expected, f.activities)
+			if tc.name == "unlocked" {
+				require.Equal(t, []uint{1}, f.replacedKeys, "the key read out to unlock the PC is replaced")
+			} else {
+				require.Empty(t, f.replacedKeys)
+			}
 		})
 	}
+
+	t.Run("key not marked", func(t *testing.T) {
+		f := newOpenframeWindowsLockFixture(t)
+		f.replaceErr = errors.New("database is down")
+		f.impl.openframeRecordWindowsLockResult(f.ctx, host, "unlock_ref", exit(0))
+		require.Equal(t, []activity_api.ActivityDetails{
+			fleet.ActivityTypeUnlockedHost{HostID: 1, HostDisplayName: "pc-1", HostPlatform: "windows"},
+		}, f.activities, "the unlock is recorded all the same")
+	})
 }
 
 func TestOpenframeLockActivities(t *testing.T) {

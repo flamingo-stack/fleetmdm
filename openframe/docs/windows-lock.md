@@ -11,8 +11,9 @@ to upstream's `LockHost` (402 on Free).
 ## Request
 
 `POST /api/_version_/fleet/hosts/{id}/lock`, with an optional body `{"message": "..."}`
-(`server/service/scripts.go`, `server/service/openframe_windows_lock.go`). The message, up to 240 characters with no
-line breaks or other control characters, is set as the custom message of the recovery screen.
+(`server/service/scripts.go`, `server/service/openframe_windows_lock.go`). The message, up to 240 characters, may have
+line breaks (`\n` or `\r\n`, each counted as one character) and no other control characters. It is set as the custom
+message of the recovery screen, its lines joined with Windows line breaks.
 
 Refused:
 
@@ -21,7 +22,9 @@ Refused:
 - with a pending lock, unlock or wipe, or when the host is locked (422) or wiped (409);
 - when Fleet has no current recovery key for the host that it can decrypt (422, "Lock needs BitLocker"). An archived
   key is not used: it may be of another disk. Windows MDM doesn't have to be on for the host, but the tenant's WSTEP
-  pair has to decrypt the key.
+  pair has to decrypt the key;
+- while the key read out to unlock the PC the last time is being replaced (422, "being replaced"; see "New key after
+  the unlock").
 
 The lock is queued as an internal script with upstream's `lock_ref`, so the host's status is upstream's: pending lock
 until fleetd reports the result, locked once it reports exit code 0. The host's lock, unlock and wipe references are
@@ -85,6 +88,19 @@ exit 10 records `failed_unlock` with the exit code.
 
 Wipe is refused while a host is locked, by upstream's checks. Fleet can't turn MDM off for a Windows host.
 
+## New key after the unlock
+
+The recovery key was read out to the person at the PC, so it is replaced once the unlock is confirmed. When the
+unlock script reports exit code 0, the host's current key is marked not decryptable
+(`OpenframeReplaceWindowsRecoveryKey`). The PC is then encrypted without a key Fleet can read, so its next orbit config
+tells fleetd to enforce BitLocker (`EnforceBitLockerEncryption`), also when the host isn't required to encrypt any more
+(`OpenframeDiskEncryption.KeyReplaced`). fleetd finds the drive fully encrypted and rotates the key, as upstream does
+for a drive encrypted before Fleet: it adds a new recovery password, removes the old ones, adds a TPM protector if there
+is none, and sends the new key, which is stored as decryptable and ends the replacement.
+
+Until then the old key stays readable through `GET /hosts/{id}/encryption_key` and the host's BitLocker status is
+`enforcing`; a lock is refused. A rotation that fails is reported by fleetd as a client error and tried again.
+
 ## Scripts in OpenFrame mode
 
 fleetd on Windows runs scripts only when started with `--enable-scripts`, so OpenFrame has to start it with that flag;
@@ -102,7 +118,13 @@ recorded in that request's tenant.
 
 ## Not verified on a real PC yet
 
-- that the recovery screen shows the message set by the policy, and how it shows characters outside ASCII;
+- that the recovery screen shows the message set by the policy. Microsoft documents the policy
+  (`HKLM\SOFTWARE\Policies\Microsoft\FVE`, `RecoveryKeyMessageSource` = 2 and `RecoveryKeyMessage`), but not when
+  a changed message reaches the recovery screen, which runs before Windows and can't read the registry. The script sets
+  the policy before `manage-bde -forcerecovery`, which changes the drive's protectors;
+- how the recovery screen shows line breaks and characters outside ASCII. Microsoft says pre-boot doesn't support all
+  characters and languages; it says nothing about line breaks;
+- the key rotation after the unlock on a drive whose TPM protector the lock removed;
 - the startup task, the volatile key (`RegistryOptions.Volatile` needs .NET Framework 4.6 or later) and
   `Add-BitLockerKeyProtector` at startup;
 - a lock whose result is lost before the restart stays pending lock in Fleet until fleetd runs it again after the
