@@ -1,0 +1,36 @@
+name: CA Bundle
+
+# Fails when the CA bundle orbit gives osqueryd has fallen behind Mozilla's root
+# store: an expired root, or a root Mozilla has removed. The fix is
+# openframe/scripts/update-ca-bundle.sh — see openframe/docs/agent-verify-server-tls.md.
+# release.yml calls it before building the client.
+
+permissions:
+  contents: read
+
+on:
+  schedule:
+    - cron: '0 7 * * *' # daily, after upstream's nightly update-certs run
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    branches: [main]
+    paths:
+      - orbit/pkg/packaging/certs.pem
+      - orbit/cmd/orbit/openframe_certs.pem
+      - openframe/scripts/check-ca-bundle.sh
+      - openframe/scripts/update-ca-bundle.sh
+      - .github/workflows/ca-bundle.yml
+
+jobs:
+  check:
+    name: Check CA Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compare with Mozilla's root store
+        run: bash openframe/scripts/check-ca-bundle.sh

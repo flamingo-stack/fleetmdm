@@ -3,7 +3,10 @@
 **Slug:** `OPENFRAME(agent-verify-server-tls)` · **Files:**
 [`orbit/cmd/orbit/orbit.go`](../../orbit/cmd/orbit/orbit.go) (`orbitAction`),
 [`orbit/cmd/orbit/tls_openframe.go`](../../orbit/cmd/orbit/tls_openframe.go),
-[`orbit/cmd/orbit/openframe_certs.pem`](../../orbit/cmd/orbit/openframe_certs.pem)
+[`orbit/cmd/orbit/openframe_certs.pem`](../../orbit/cmd/orbit/openframe_certs.pem),
+[`openframe/scripts/check-ca-bundle.sh`](../scripts/check-ca-bundle.sh),
+[`openframe/scripts/update-ca-bundle.sh`](../scripts/update-ca-bundle.sh),
+[`.github/workflows/ca-bundle.yml`](../../.github/workflows/ca-bundle.yml)
 
 In openframe mode orbit verifies the server's TLS certificate even when its launch
 arguments still carry `--insecure`, and it gives osqueryd a CA bundle so osqueryd can
@@ -36,9 +39,35 @@ OpenFrame installs orbit without the installer, so orbit writes the bundle itsel
   written by an earlier start keeps working and orbit itself keeps running.
 - `openframe_certs.pem` is a byte copy of `orbit/pkg/packaging/certs.pem`. Importing
   `orbit/pkg/packaging` would pull the installer builders into the agent (+6.4 MB on
-  Windows). `TestOpenframeOsqueryCertsMatchPackaging` fails when the two differ, so an
-  upstream sync that refreshes the packaging bundle shows up as a failing test: copy
-  the file over.
+  Windows). `TestOpenframeOsqueryCertsMatchPackaging` fails when the two differ.
+
+## Keeping the bundle current
+
+Once osqueryd verifies the server, an expired or removed root in this bundle, or a
+server chain that moves to a root the bundle lacks, stops osqueryd from checking in
+while orbit keeps working. The bundle only changes when someone refreshes it, so:
+
+- **Check.** `openframe/scripts/check-ca-bundle.sh` compares the bundle with curl's
+  extract of Mozilla's root store (`https://curl.se/ca/cacert.pem`). It fails when the
+  two copies differ, when a root has expired, or when Mozilla no longer carries a root.
+  Roots Mozilla added that the bundle lacks are listed but do not fail it. The
+  `CA Bundle` workflow runs it daily, on pull requests that touch the bundle or the
+  scripts, and in `release.yml` before the client is built: a release that ships orbit
+  does not run while the check fails.
+- **Refresh.** `openframe/scripts/update-ca-bundle.sh` takes upstream Fleet's
+  `orbit/pkg/cabundle/certs.pem`, which upstream's nightly `update-certs` workflow
+  rebuilds from Mozilla's data, writes both copies and runs the check. Pass an upstream
+  commit to pin it. Commit the two files in a pull request.
+- **Who and when.** Whoever owns the fork's release runs the refresh when the daily
+  `CA Bundle` run fails (GitHub notifies the person who last changed the workflow's
+  schedule) or a release stops on it, and before any release that is meant to change
+  what osqueryd trusts.
+- **After the next upstream sync.** Upstream moved the bundle to `orbit/pkg/cabundle`
+  (fleetdm/fleet#56317) and refreshes it nightly. `orbit/pkg/packaging/certs.pem` then
+  disappears and `TestOpenframeOsqueryCertsMatchPackaging` fails. Switch orbit to the
+  embedded `cabundle` bundle, so orbit has one writer of `certs.pem`, and drop
+  `openframe_certs.pem`, `update-ca-bundle.sh` and the copy check; keep
+  `check-ca-bundle.sh` pointed at the new path.
 
 ## Self-signed servers (local k3d, self-hosted)
 

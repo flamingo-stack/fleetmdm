@@ -53,9 +53,17 @@ jobs:
       github.event_name == 'push'
 
 
+  ca_bundle:
+    name: "Check CA Bundle"
+    needs: [version, changes]
+    if: |
+      (github.event_name == 'push' && fromJSON(needs.changes.outputs.changes || '{}').client == 'true') ||
+      (github.event_name == 'workflow_dispatch' && needs.version.outputs.version != '')
+    uses: ./.github/workflows/ca-bundle.yml
+
   build_client:
     name: "Build Client (${{ matrix.os }})"
-    needs: [version, changes]
+    needs: [version, changes, ca_bundle]
     runs-on: ${{ matrix.os }}
     if: |
       (github.event_name == 'push' && fromJSON(needs.changes.outputs.changes || '{}').client == 'true') ||
