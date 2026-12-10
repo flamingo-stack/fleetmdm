@@ -92,10 +92,16 @@ installs exactly such a root. Orbit therefore adds those roots to `certs.pem`:
   `/Library/Keychains/System.keychain`, where admin- and MDM-installed roots live,
   read with `security find-certificate -a -p`. Apple's built-in roots are not read;
   the embedded Mozilla bundle covers the public ones. Other platforms add nothing.
-- **Filter.** A candidate is added only when the OS itself trusts it for TLS servers:
-  `x509.Certificate.Verify` with no roots and the server-auth usage runs the platform
-  verifier (CryptoAPI, Security framework), so the OS's distrust, usage restrictions
-  and trust settings apply. An expired root or one the OS does not trust is left out.
+- **Filter.** A candidate is added only when it is a self-signed CA and the OS itself
+  trusts it for TLS servers. Self-signed is OpenSSL's test: subject equal to issuer, the
+  authority key id (when present) equal to the subject key id, and a CA (or a v1
+  certificate). The self-signature is not checked, as OpenSSL does not check it on a
+  trust anchor, so SHA-1 roots count. Leaf certificates the System keychain or the ROOT
+  store also hold (Wi-Fi, device identity, self-signed `localhost` certificates) are
+  left out. Trust: `x509.Certificate.Verify` with no roots and the server-auth usage runs
+  the platform verifier (CryptoAPI, Security framework), so the OS's distrust, usage
+  restrictions and trust settings apply; an expired root, a code-signing-only root or
+  one the OS does not trust is left out.
 - The `CA Bundle` check covers the embedded bundle only, not the roots each device
   adds. On Windows those include roots Mozilla dropped that Windows still trusts (such
   as DigiCert Global Root CA), so osqueryd trusts what orbit trusts.
@@ -118,8 +124,9 @@ not osqueryd.
 `orbit/cmd/orbit/tls_openframe_test.go`: the flag and environment combinations of
 `dropOpenframeInsecure`, the certificate path choice and file write (OS roots
 appended after the embedded bundle, an unreadable OS store, a failed write),
-`appendMissingRoots` (no duplicates, a missing final newline), a root no trust store
-holds being left out, the real OS store on the test machine (Windows: at least one
+`appendMissingRoots` (no duplicates, a missing final newline), `isSelfSignedCA` (a leaf,
+a self-signed non-CA, a same-named intermediate, every Mozilla root), a root no trust
+store holds being left out, the real OS store on the test machine (Windows: at least one
 trusted root, each one verifying), the bundle copy check, and `TestOrbitActionUsesOpenframeTLSHelpers`, which parses `orbit.go` and fails
 when `orbitAction` reads `--insecure` before `dropOpenframeInsecure` runs or stops
 passing the bundle path to osqueryd. `tls_openframe_darwin_test.go`: parsing the

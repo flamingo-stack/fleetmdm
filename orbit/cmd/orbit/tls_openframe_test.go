@@ -253,6 +253,60 @@ func TestAppendMissingRoots(t *testing.T) {
 	})
 }
 
+func newCertificate(t *testing.T, template, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	if parent == nil {
+		parent, parentKey = template, key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, parent, &key.PublicKey, parentKey)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	return cert, key
+}
+
+func TestIsSelfSignedCA(t *testing.T) {
+	caTemplate := func(name string) *x509.Certificate {
+		return &x509.Certificate{
+			SerialNumber:          big.NewInt(1),
+			Subject:               pkix.Name{CommonName: name},
+			NotBefore:             time.Now().Add(-time.Hour),
+			NotAfter:              time.Now().Add(time.Hour),
+			IsCA:                  true,
+			BasicConstraintsValid: true,
+			KeyUsage:              x509.KeyUsageCertSign,
+		}
+	}
+	root, rootKey := newCertificate(t, caTemplate("corporate root"), nil, nil)
+	leaf, _ := newCertificate(t, &x509.Certificate{
+		SerialNumber:          big.NewInt(2),
+		Subject:               pkix.Name{CommonName: "wifi.example.com"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		BasicConstraintsValid: true,
+	}, root, rootKey)
+	selfSignedLeaf, _ := newCertificate(t, &x509.Certificate{
+		SerialNumber:          big.NewInt(3),
+		Subject:               pkix.Name{CommonName: "device identity"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		BasicConstraintsValid: true,
+	}, nil, nil)
+	sameNameTemplate := caTemplate("corporate root")
+	sameNameTemplate.AuthorityKeyId = root.SubjectKeyId
+	sameNameOtherKey, _ := newCertificate(t, sameNameTemplate, root, rootKey)
+
+	require.True(t, isSelfSignedCA(root))
+	require.False(t, isSelfSignedCA(leaf), "a certificate issued by a CA is not a root")
+	require.False(t, isSelfSignedCA(selfSignedLeaf), "a self-signed certificate that is not a CA cannot anchor a chain")
+	require.False(t, isSelfSignedCA(sameNameOtherKey), "subject equal to issuer is not enough: the authority key must be its own")
+	for _, bundled := range pemCertificates(t, openframeOsqueryCerts) {
+		require.True(t, isSelfSignedCA(bundled), "every Mozilla root is a self-signed CA, SHA-1 self-signatures included: %s", bundled.Subject)
+	}
+}
+
 func TestTrustedForTLSServers(t *testing.T) {
 	untrusted := newSelfSignedCA(t, "root no trust store holds")
 

@@ -65,12 +65,25 @@ func osTrustedRoots() ([]*x509.Certificate, error) {
 func trustedForTLSServers(candidates []*x509.Certificate) []*x509.Certificate {
 	var trusted []*x509.Certificate
 	for _, cert := range candidates {
+		if !isSelfSignedCA(cert) {
+			continue
+		}
 		opts := x509.VerifyOptions{KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 		if _, err := cert.Verify(opts); err == nil {
 			trusted = append(trusted, cert)
 		}
 	}
 	return trusted
+}
+
+func isSelfSignedCA(cert *x509.Certificate) bool {
+	if !bytes.Equal(cert.RawSubject, cert.RawIssuer) {
+		return false
+	}
+	if len(cert.AuthorityKeyId) > 0 && !bytes.Equal(cert.AuthorityKeyId, cert.SubjectKeyId) {
+		return false
+	}
+	return cert.Version == 1 || (cert.BasicConstraintsValid && cert.IsCA)
 }
 
 func appendMissingRoots(bundle []byte, roots []*x509.Certificate) ([]byte, int) {
