@@ -37,8 +37,8 @@ fi
 # Writes one line per certificate of a PEM bundle: SHA-256 fingerprint, a tab, the subject.
 # With "expired" as the second argument, writes only the certificates that have expired.
 list_certs() {
-  local dir="$work/split-$(basename "$1")-$2"
-  mkdir -p "$dir"
+  local dir
+  dir=$(mktemp -d "$work/split.XXXXXX")
   awk -v dir="$dir" '
     /-----BEGIN CERTIFICATE-----/ { n++; file = sprintf("%s/%04d.pem", dir, n) }
     file != "" { print > file }
