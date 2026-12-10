@@ -99,7 +99,9 @@ for a drive encrypted before Fleet: it adds a new recovery password, removes the
 is none, and sends the new key, which is stored as decryptable and ends the replacement.
 
 Until then the old key stays readable through `GET /hosts/{id}/encryption_key` and the host's BitLocker status is
-`enforcing`; a lock is refused. A rotation that fails is reported by fleetd as a client error and tried again.
+`enforcing`; a lock is refused. A rotation that fails is reported by fleetd as a client error and tried again. fleetd is
+told to rotate only while the host is in Windows MDM: a PC that leaves MDM before it rotated keeps the old key, and its
+lock is refused until it is back in MDM and has sent a new one.
 
 ## Scripts in OpenFrame mode
 
