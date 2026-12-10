@@ -3,6 +3,9 @@
 **Slug:** `OPENFRAME(agent-verify-server-tls)` · **Files:**
 [`orbit/cmd/orbit/orbit.go`](../../orbit/cmd/orbit/orbit.go) (`orbitAction`),
 [`orbit/cmd/orbit/tls_openframe.go`](../../orbit/cmd/orbit/tls_openframe.go),
+[`tls_openframe_windows.go`](../../orbit/cmd/orbit/tls_openframe_windows.go),
+[`tls_openframe_darwin.go`](../../orbit/cmd/orbit/tls_openframe_darwin.go),
+[`tls_openframe_stub.go`](../../orbit/cmd/orbit/tls_openframe_stub.go),
 [`orbit/cmd/orbit/openframe_certs.pem`](../../orbit/cmd/orbit/openframe_certs.pem),
 [`openframe/scripts/check-ca-bundle.sh`](../scripts/check-ca-bundle.sh),
 [`openframe/scripts/update-ca-bundle.sh`](../scripts/update-ca-bundle.sh),
@@ -10,7 +13,9 @@
 
 In openframe mode orbit verifies the server's TLS certificate even when its launch
 arguments still carry `--insecure`, and it gives osqueryd a CA bundle so osqueryd can
-verify the server too. Upstream mode is unchanged.
+verify the server too. The bundle holds the embedded Mozilla roots plus the roots the
+OS trusts, so osqueryd trusts what orbit and the OpenFrame client already trust.
+Upstream mode is unchanged.
 
 ## Why the fork carries this
 
@@ -34,7 +39,8 @@ OpenFrame installs orbit without the installer, so orbit writes the bundle itsel
   development only.
 - In the openframe branch of the osqueryd setup orbit passes
   `--tls_server_certs <path>`: the `--fleet-certificate` file when set, otherwise
-  `certs.pem`, which it writes from the embedded bundle to the root dir on every start.
+  `certs.pem`, which it writes to the root dir on every start: the embedded bundle,
+  then every root the OS trusts for TLS servers that the bundle lacks (see below).
   A failed write is logged as a warning and orbit still passes the path, so a bundle
   written by an earlier start keeps working and orbit itself keeps running.
 - `openframe_certs.pem` is a byte copy of `orbit/pkg/packaging/certs.pem`. Importing
@@ -66,10 +72,39 @@ while orbit keeps working. The bundle only changes when someone refreshes it, so
   what osqueryd trusts.
 - **After the next upstream sync.** Upstream moved the bundle to `orbit/pkg/cabundle`
   (fleetdm/fleet#56317) and refreshes it nightly. `orbit/pkg/packaging/certs.pem` then
-  disappears and `TestOpenframeOsqueryCertsMatchPackaging` fails. Switch orbit to the
-  embedded `cabundle` bundle, so orbit has one writer of `certs.pem`, and drop
-  `openframe_certs.pem`, `update-ca-bundle.sh` and the copy check; keep
-  `check-ca-bundle.sh` pointed at the new path.
+  disappears and `TestOpenframeOsqueryCertsMatchPackaging` fails. Embed upstream's
+  `cabundle` bundle as the base that `openframeOsqueryCertPath` appends the OS roots to,
+  and drop `openframe_certs.pem`, `update-ca-bundle.sh` and the copy check; keep
+  `check-ca-bundle.sh` pointed at the new path. Orbit's own writer of `certs.pem` stays.
+  Upstream's writer runs only in the plain-Fleet branch of `orbitAction`; it must stay
+  out of openframe mode after the sync, or it would rewrite `certs.pem` without the OS
+  roots.
+
+## Roots the OS trusts
+
+Orbit and the OpenFrame client verify the server with the OS trust store. osqueryd
+uses OpenSSL with the file it is given, so on its own it would refuse a server whose
+chain ends in a root that only the OS trusts: a TLS-inspecting proxy or antivirus
+installs exactly such a root. Orbit therefore adds those roots to `certs.pem`:
+
+- **Candidates.** Windows: every certificate in the `ROOT` system store (local
+  machine, group policy and enterprise roots). macOS: every certificate in
+  `/Library/Keychains/System.keychain`, where admin- and MDM-installed roots live,
+  read with `security find-certificate -a -p`. Apple's built-in roots are not read;
+  the embedded Mozilla bundle covers the public ones. Other platforms add nothing.
+- **Filter.** A candidate is added only when the OS itself trusts it for TLS servers:
+  `x509.Certificate.Verify` with no roots and the server-auth usage runs the platform
+  verifier (CryptoAPI, Security framework), so the OS's distrust, usage restrictions
+  and trust settings apply. An expired root or one the OS does not trust is left out.
+- The `CA Bundle` check covers the embedded bundle only, not the roots each device
+  adds. On Windows those include roots Mozilla dropped that Windows still trusts (such
+  as DigiCert Global Root CA), so osqueryd trusts what orbit trusts.
+- Roots already in the embedded bundle are not repeated. When the OS store cannot be
+  read, orbit logs a warning and writes the embedded bundle only. When it adds roots
+  it logs how many.
+
+The roots are re-read on every orbit start, so a root installed or removed later is
+picked up at the next start.
 
 ## Self-signed servers (local k3d, self-hosted)
 
@@ -81,7 +116,11 @@ not osqueryd.
 ## Tests
 
 `orbit/cmd/orbit/tls_openframe_test.go`: the flag and environment combinations of
-`dropOpenframeInsecure`, the certificate path choice and file write, the bundle copy
-check, and `TestOrbitActionUsesOpenframeTLSHelpers`, which parses `orbit.go` and fails
+`dropOpenframeInsecure`, the certificate path choice and file write (OS roots
+appended after the embedded bundle, an unreadable OS store, a failed write),
+`appendMissingRoots` (no duplicates, a missing final newline), a root no trust store
+holds being left out, the real OS store on the test machine (Windows: at least one
+trusted root, each one verifying), the bundle copy check, and `TestOrbitActionUsesOpenframeTLSHelpers`, which parses `orbit.go` and fails
 when `orbitAction` reads `--insecure` before `dropOpenframeInsecure` runs or stops
-passing the bundle path to osqueryd.
+passing the bundle path to osqueryd. `tls_openframe_darwin_test.go`: parsing the
+`security` output (non-certificate and broken blocks are skipped).

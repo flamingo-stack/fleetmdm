@@ -2,12 +2,23 @@
 package main
 
 import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/urfave/cli/v2"
@@ -88,9 +99,59 @@ func TestDropOpenframeInsecure(t *testing.T) {
 	}
 }
 
+func stubOSTrustedRoots(t *testing.T, roots []*x509.Certificate, err error) {
+	t.Helper()
+	orig := openframeOSTrustedRoots
+	openframeOSTrustedRoots = func() ([]*x509.Certificate, error) { return roots, err }
+	t.Cleanup(func() { openframeOSTrustedRoots = orig })
+}
+
+func newSelfSignedCA(t *testing.T, commonName string) *x509.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: commonName},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	return cert
+}
+
+func pemCertificates(t *testing.T, data []byte) []*x509.Certificate {
+	t.Helper()
+	var certs []*x509.Certificate
+	for {
+		var block *pem.Block
+		block, data = pem.Decode(data)
+		if block == nil {
+			return certs
+		}
+		if block.Type == "CERTIFICATE" {
+			cert, err := x509.ParseCertificate(block.Bytes)
+			require.NoError(t, err)
+			certs = append(certs, cert)
+		}
+	}
+}
+
 func TestOpenframeOsqueryCertPath(t *testing.T) {
 	t.Run("fleet certificate is passed through and nothing is written", func(t *testing.T) {
 		rootDir := t.TempDir()
+		orig := openframeOSTrustedRoots
+		openframeOSTrustedRoots = func() ([]*x509.Certificate, error) {
+			t.Fatal("the OS trust store must not be read when --fleet-certificate is set")
+			return nil, nil
+		}
+		t.Cleanup(func() { openframeOSTrustedRoots = orig })
 
 		certPath, err := openframeOsqueryCertPath(rootDir, "/etc/openframe/local-ca.pem")
 
@@ -99,8 +160,37 @@ func TestOpenframeOsqueryCertPath(t *testing.T) {
 		require.NoFileExists(t, filepath.Join(rootDir, "certs.pem"))
 	})
 
+	t.Run("roots the OS trusts are appended to the embedded bundle", func(t *testing.T) {
+		rootDir := t.TempDir()
+		proxyRoot := newSelfSignedCA(t, "TLS inspection proxy root")
+		stubOSTrustedRoots(t, []*x509.Certificate{proxyRoot}, nil)
+
+		certPath, err := openframeOsqueryCertPath(rootDir, "")
+
+		require.NoError(t, err)
+		written, err := os.ReadFile(certPath)
+		require.NoError(t, err)
+		require.True(t, bytes.HasPrefix(written, openframeOsqueryCerts), "the embedded bundle must come first, unchanged")
+		certs := pemCertificates(t, written)
+		require.Len(t, certs, len(pemCertificates(t, openframeOsqueryCerts))+1)
+		require.Equal(t, proxyRoot.Raw, certs[len(certs)-1].Raw)
+	})
+
+	t.Run("an unreadable OS trust store still writes the embedded bundle", func(t *testing.T) {
+		rootDir := t.TempDir()
+		stubOSTrustedRoots(t, nil, errors.New("keychain locked"))
+
+		certPath, err := openframeOsqueryCertPath(rootDir, "")
+
+		require.NoError(t, err)
+		written, err := os.ReadFile(certPath)
+		require.NoError(t, err)
+		require.Equal(t, openframeOsqueryCerts, written)
+	})
+
 	t.Run("embedded bundle is written to the root dir", func(t *testing.T) {
 		rootDir := t.TempDir()
+		stubOSTrustedRoots(t, nil, nil)
 		require.NoError(t, os.WriteFile(filepath.Join(rootDir, "certs.pem"), []byte("stale"), 0o644))
 
 		certPath, err := openframeOsqueryCertPath(rootDir, "")
@@ -114,12 +204,74 @@ func TestOpenframeOsqueryCertPath(t *testing.T) {
 
 	t.Run("failed write returns the error and still the bundle path", func(t *testing.T) {
 		rootDir := filepath.Join(t.TempDir(), "missing")
+		stubOSTrustedRoots(t, nil, nil)
 
 		certPath, err := openframeOsqueryCertPath(rootDir, "")
 
 		require.ErrorContains(t, err, "write osquery certs")
 		require.Equal(t, filepath.Join(rootDir, "certs.pem"), certPath)
 	})
+}
+
+func TestAppendMissingRoots(t *testing.T) {
+	bundled := pemCertificates(t, openframeOsqueryCerts)[0]
+	proxyRoot := newSelfSignedCA(t, "TLS inspection proxy root")
+
+	t.Run("no roots leaves a copy of the bundle", func(t *testing.T) {
+		out, added := appendMissingRoots(openframeOsqueryCerts, nil)
+
+		require.Zero(t, added)
+		require.Equal(t, openframeOsqueryCerts, out)
+		out[0] ^= 0xff
+		require.NotEqual(t, out[0], openframeOsqueryCerts[0], "the embedded bundle must not share memory with the result")
+	})
+
+	t.Run("a root the bundle already holds is not added again", func(t *testing.T) {
+		out, added := appendMissingRoots(openframeOsqueryCerts, []*x509.Certificate{bundled})
+
+		require.Zero(t, added)
+		require.Equal(t, openframeOsqueryCerts, out)
+	})
+
+	t.Run("a root listed twice is added once", func(t *testing.T) {
+		out, added := appendMissingRoots(openframeOsqueryCerts, []*x509.Certificate{proxyRoot, proxyRoot})
+
+		require.Equal(t, 1, added)
+		require.Len(t, pemCertificates(t, out), len(pemCertificates(t, openframeOsqueryCerts))+1)
+	})
+
+	t.Run("a bundle without a final newline gets one before the added root", func(t *testing.T) {
+		bundle := bytes.TrimRight(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: bundled.Raw}), "\n")
+
+		out, added := appendMissingRoots(bundle, []*x509.Certificate{proxyRoot})
+
+		require.Equal(t, 1, added)
+		certs := pemCertificates(t, out)
+		require.Len(t, certs, 2)
+		require.Equal(t, bundled.Raw, certs[0].Raw)
+		require.Equal(t, proxyRoot.Raw, certs[1].Raw)
+	})
+}
+
+func TestTrustedForTLSServers(t *testing.T) {
+	untrusted := newSelfSignedCA(t, "root no trust store holds")
+
+	require.Empty(t, trustedForTLSServers([]*x509.Certificate{untrusted}), "a root the OS does not trust must not reach osqueryd")
+}
+
+func TestOSTrustedRoots(t *testing.T) {
+	roots, err := osTrustedRoots()
+	require.NoError(t, err)
+
+	if runtime.GOOS == "windows" {
+		require.NotEmpty(t, roots, "the Windows ROOT store always holds trusted roots")
+	}
+	if runtime.GOOS != "windows" && runtime.GOOS != "darwin" {
+		require.Empty(t, roots)
+	}
+	for _, root := range roots {
+		require.NotEmpty(t, trustedForTLSServers([]*x509.Certificate{root}), "%s", root.Subject)
+	}
 }
 
 func TestOrbitActionUsesOpenframeTLSHelpers(t *testing.T) {
