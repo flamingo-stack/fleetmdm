@@ -49,8 +49,10 @@ while orbit keeps working. The bundle only changes when someone refreshes it, so
 
 - **Check.** `openframe/scripts/check-ca-bundle.sh` compares the bundle with curl's
   extract of Mozilla's root store (`https://curl.se/ca/cacert.pem`). It fails when the
-  two copies differ, when a root has expired, or when Mozilla no longer carries a root.
-  Roots Mozilla added that the bundle lacks are listed but do not fail it. The
+  two copies differ, when the bundle holds no certificates, when a root has expired, or
+  when Mozilla no longer carries a root (exit 1). Roots Mozilla added that the bundle
+  lacks are listed but do not fail it. When curl.se cannot be reached it fails with exit 2
+  and says so: re-run it once curl.se answers. The
   `CA Bundle` workflow runs it daily, on pull requests that touch the bundle or the
   scripts, and in `release.yml` before the client is built: a release that ships orbit
   does not run while the check fails.

@@ -13,6 +13,9 @@
 # Fix a failure with openframe/scripts/update-ca-bundle.sh.
 #
 set -euo pipefail
+if [ $# -ge 1 ]; then
+  reference="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
+fi
 cd "$(dirname "$0")/../.." || exit 2
 
 BUNDLE=orbit/pkg/packaging/certs.pem
@@ -27,11 +30,12 @@ if ! cmp -s "$BUNDLE" "$COPY"; then
   exit 1
 fi
 
-if [ $# -ge 1 ]; then
-  reference=$1
-else
+if [ $# -eq 0 ]; then
   reference="$work/cacert.pem"
-  curl -fsSL --retry 3 "$REFERENCE_URL" -o "$reference"
+  if ! curl -fsSL --retry 3 "$REFERENCE_URL" -o "$reference"; then
+    echo "FAIL could not fetch the reference bundle from $REFERENCE_URL (not a bundle problem)" >&2
+    exit 2
+  fi
 fi
 
 # Writes one line per certificate of a PEM bundle: SHA-256 fingerprint, a tab, the subject.
@@ -60,6 +64,10 @@ list_certs "$BUNDLE" all >"$work/bundle.txt"
 list_certs "$BUNDLE" expired >"$work/expired.txt"
 list_certs "$reference" all >"$work/reference.txt"
 
+if [ ! -s "$work/bundle.txt" ]; then
+  echo "FAIL $BUNDLE holds no certificates" >&2
+  exit 1
+fi
 if [ ! -s "$work/reference.txt" ]; then
   echo "FAIL the reference bundle holds no certificates" >&2
   exit 2
