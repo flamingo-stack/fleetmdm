@@ -103,10 +103,11 @@ installs exactly such a root. Orbit therefore adds those roots to `certs.pem`:
   root, a code-signing-only root or one the OS does not trust is left out. Trust, macOS:
   the admin trust settings (`security trust-settings-export -d`), where the trust an admin
   or an MDM profile gives a certificate is stored. A root is kept when its settings are
-  an empty list (trusted for everything) or the first entry that applies to SSL says
+  an empty list or missing (trusted for everything; `security add-trusted-cert -d`
+  without a policy stores it with no list at all) or the first entry that applies to SSL says
   "trust as root"; entries for another policy (S/MIME, code signing), one host name or
   one application do not apply, a deny drops the root, and a root with no admin trust
-  settings or outside its validity dates is left out. This is how Go's `crypto/x509` read
+  entry or outside its validity dates is left out. This is how Go's `crypto/x509` read
   them before Go 1.18. `Verify` is not used on macOS: the Security framework applies its
   server-certificate rules (at most 825 days of validity, a server-auth usage entry) to
   the root as if it were the server certificate, and rejects all 158 of Apple's own
@@ -143,5 +144,6 @@ when `orbitAction` reads `--insecure` before `dropOpenframeInsecure` runs or sto
 passing the bundle path to osqueryd. `tls_openframe_darwin_test.go`: parsing the
 `security` output (non-certificate and broken blocks are skipped); the trust settings
 decision (an empty list, SSL trust, deny, unspecified, S/MIME only, entry order, host name
-and application limits, no settings, validity dates, a 20-year root with no usage entry);
+and application limits, an entry with no trust settings list, a list that is not a list,
+a root with no entry, validity dates, a 20-year root with no usage entry);
 a broken or empty export; and exporting the admin trust settings of the test Mac.

@@ -65,6 +65,7 @@ func TestTrustedByTrustSettings(t *testing.T) {
 		name     string
 		settings []any
 		missing  bool
+		broken   bool
 		want     bool
 	}{
 		{name: "an empty list trusts the root for everything", settings: []any{}, want: true},
@@ -78,12 +79,16 @@ func TestTrustedByTrustSettings(t *testing.T) {
 		{name: "unspecified first, then SSL trusted", settings: []any{map[string]any{"kSecTrustSettingsResult": 4}, with(sslPolicy, map[string]any{"kSecTrustSettingsResult": 1})}, want: true},
 		{name: "SSL trusted for one host name only", settings: []any{with(sslPolicy, map[string]any{"kSecTrustSettingsPolicyString": "intranet.example.com", "kSecTrustSettingsResult": 1})}, want: false},
 		{name: "SSL trusted for one application only", settings: []any{with(sslPolicy, map[string]any{"kSecTrustSettingsApplication": []byte("app"), "kSecTrustSettingsResult": 1})}, want: false},
-		{name: "an entry with no trust settings", missing: true, want: false},
+		{name: "an entry without a trustSettings key, as security add-trusted-cert -d writes it, trusts the root", missing: true, want: true},
+		{name: "a trustSettings value that is not a list", settings: nil, broken: true, want: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := newSelfSignedCA(t, "MDM-installed proxy root")
 			entry := map[string]any{"issuerName": root.RawIssuer, "serialNumber": root.SerialNumber.Bytes()}
-			if !tc.missing {
+			switch {
+			case tc.broken:
+				entry["trustSettings"] = "not a list"
+			case !tc.missing:
 				entry["trustSettings"] = tc.settings
 			}
 			trustList, err := parseTrustSettings(trustSettingsExport(t, map[string]map[string]any{trustListKey(root): entry}))

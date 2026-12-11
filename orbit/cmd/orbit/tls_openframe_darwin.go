@@ -115,9 +115,13 @@ func trustedByTrustSettings(roots []*x509.Certificate, trustList map[string]map[
 		if !ok {
 			continue
 		}
-		settings, ok := entry["trustSettings"].([]any)
-		if !ok {
-			continue
+		// `security add-trusted-cert -d` without a policy stores "always trust" as an entry
+		// with no trustSettings key; `dump-trust-settings -d` shows it as 0 settings.
+		var settings []any
+		if value, present := entry["trustSettings"]; present {
+			if settings, ok = value.([]any); !ok {
+				continue
+			}
 		}
 		switch sslTrustSettingsResult(settings) {
 		case trustSettingsResultTrustRoot, trustSettingsResultTrustAsRoot:
