@@ -47,6 +47,28 @@ func TestMigrateOpenframeIdempotent(t *testing.T) {
 	}
 }
 
+func TestMigrateOpenframeWindowsProfileIdentities(t *testing.T) {
+	ds := CreateMySQLDS(t)
+	ctx := t.Context()
+	const liveUUID = "w7f2ce213-d8bd-43da-8a57-53eef246f1ac"
+	const deletedUUID = "wddf8e93d-374f-4d24-86d4-99608287f206"
+	_, err := ds.writer(ctx).ExecContext(ctx, `
+		INSERT INTO mdm_windows_configuration_profiles (profile_uuid, name, syncml)
+		VALUES (?, 'live profile', '<Replace/>')`, liveUUID)
+	require.NoError(t, err)
+	_, err = ds.writer(ctx).ExecContext(ctx, `
+		INSERT INTO mdm_windows_configuration_profiles_pending_delete (profile_uuid, name, syncml)
+		VALUES (?, 'deleted profile', '<Replace/>')`, deletedUUID)
+	require.NoError(t, err)
+
+	require.NoError(t, ds.MigrateOpenframe(ctx))
+
+	var identities []string
+	require.NoError(t, sqlx.SelectContext(ctx, ds.writer(ctx), &identities,
+		`SELECT profile_uuid FROM openframe_windows_profile_identities`))
+	require.ElementsMatch(t, []string{liveUUID, deletedUUID}, identities)
+}
+
 // TestMigrateOpenframeLabelsUniqueByTeam verifies 20260620000001: labels uniqueness moves
 // from global UNIQUE(name) to a per-team unique over the generated column
 // openframe_team_key = IFNULL(team_id, 0), so tenants can reuse label names while

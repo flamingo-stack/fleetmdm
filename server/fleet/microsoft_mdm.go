@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,11 @@ const (
 	WINDOWS_SCEP_LOC_URI_PART = "/Vendor/MSFT/ClientCertificateInstall/SCEP"
 	WindowsMDMAuthNoncePrefix = "mwenonce:"
 )
+
+// >>> OPENFRAME(windows-mdm-discovery-version): require a numeric dotted request version — openframe/docs/windows-profile-assignment.md
+var windowsMDMDiscoveryVersion = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)+$`)
+
+// <<< OPENFRAME(windows-mdm-discovery-version)
 
 //////////////////////////////////////////////////////////////////////////////////////////////////////////
 // MS-MDE2 XML types used by the SOAP protocol
@@ -153,18 +159,13 @@ func (req *SoapRequest) IsValidDiscoveryMsg() error {
 		return errors.New("invalid discover message: XMLNS")
 	}
 
-	// Check if the request version is one of the defined enrollment versions
-	versionFound := false
-	for _, v := range syncml.SupportedEnrollmentVersions {
-		if req.Body.Discover.Request.RequestVersion == v {
-			versionFound = true
-			break
-		}
+	// >>> OPENFRAME(windows-mdm-discovery-version): accept discovery requests from newer Windows clients — openframe/docs/windows-profile-assignment.md
+	requestVersion := req.Body.Discover.Request.RequestVersion
+	if !windowsMDMDiscoveryVersion.MatchString(requestVersion) || !IsAtLeastVersion(requestVersion, syncml.MinSupportedEnrollmentVersion) {
+		return fmt.Errorf("invalid discover message: Request.RequestVersion=%q must be a version at least %s",
+			requestVersion, syncml.MinSupportedEnrollmentVersion)
 	}
-	if !versionFound {
-		return fmt.Errorf("invalid discover message: Request.RequestVersion=%q not in supported versions %v",
-			req.Body.Discover.Request.RequestVersion, syncml.SupportedEnrollmentVersions)
-	}
+	// <<< OPENFRAME(windows-mdm-discovery-version)
 
 	// Traverse the AuthPolicies slice and check for valid values
 	isInvalidAuth := true
@@ -1685,6 +1686,28 @@ func BuildMDMWindowsProfilePayloadFromMDMResponse(
 	hostUUID string,
 	isRemoveOperation bool,
 ) (*MDMWindowsProfilePayload, error) {
+	// >>> OPENFRAME(windows-profile-hosts): keep the upstream reason order outside shared mode.
+	return buildMDMWindowsProfilePayloadFromMDMResponse(cmdWithSecret, statuses, hostUUID, isRemoveOperation, false)
+}
+
+// BuildOpenframeWindowsProfilePayloadFromMDMResponse puts refused settings first while retaining every response.
+func BuildOpenframeWindowsProfilePayloadFromMDMResponse(
+	cmdWithSecret MDMWindowsCommand,
+	statuses map[string]SyncMLCmd,
+	hostUUID string,
+	isRemoveOperation bool,
+) (*MDMWindowsProfilePayload, error) {
+	return buildMDMWindowsProfilePayloadFromMDMResponse(cmdWithSecret, statuses, hostUUID, isRemoveOperation, true)
+}
+
+func buildMDMWindowsProfilePayloadFromMDMResponse(
+	cmdWithSecret MDMWindowsCommand,
+	statuses map[string]SyncMLCmd,
+	hostUUID string,
+	isRemoveOperation bool,
+	refusedSettingsFirst bool,
+) (*MDMWindowsProfilePayload, error) {
+	// <<< OPENFRAME(windows-profile-hosts)
 	cmds, err := UnmarshallMultiTopLevelXMLProfile(cmdWithSecret.RawCommand)
 	if err != nil {
 		return nil, err
@@ -1731,38 +1754,32 @@ func BuildMDMWindowsProfilePayloadFromMDMResponse(
 		}
 	}
 
-	var details []string
+	// >>> OPENFRAME(windows-profile-hosts): retain response order within refused settings and other results.
+	var refused, details []string
 	if commandStatus == MDMDeliveryFailed {
+		groups := [][]SyncMLCmd{cmds}
 		if len(cmds) == 1 && cmds[0].XMLName.Local == CmdAtomic {
-			// atomic profile
-			for _, nested := range cmds[0].ReplaceCommands {
-				if status, ok := statuses[nested.CmdID.Value]; ok && status.Data != nil {
-					details = append(details, fmt.Sprintf("%s: status %s", nested.GetTargetURI(), *status.Data))
+			atomic := cmds[0]
+			groups = [][]SyncMLCmd{atomic.ReplaceCommands, atomic.AddCommands, atomic.DeleteCommands}
+		}
+		for _, group := range groups {
+			for _, cmd := range group {
+				status, ok := statuses[cmd.CmdID.Value]
+				if !ok || status.Data == nil {
+					continue
 				}
-			}
-
-			for _, nested := range cmds[0].AddCommands {
-				if status, ok := statuses[nested.CmdID.Value]; ok && status.Data != nil {
-					details = append(details, fmt.Sprintf("%s: status %s", nested.GetTargetURI(), *status.Data))
-				}
-			}
-
-			for _, nested := range cmds[0].DeleteCommands {
-				if status, ok := statuses[nested.CmdID.Value]; ok && status.Data != nil {
-					details = append(details, fmt.Sprintf("%s: status %s", nested.GetTargetURI(), *status.Data))
-				}
-			}
-		} else {
-			// non atomic profile, loop over all commands
-			for _, cmd := range cmds {
-				if status, ok := statuses[cmd.CmdID.Value]; ok && status.Data != nil {
-					details = append(details, fmt.Sprintf("%s: status %s", cmd.GetTargetURI(), *status.Data))
+				detail := fmt.Sprintf("%s: status %s", cmd.GetTargetURI(), *status.Data)
+				if refusedSettingsFirst && statusMapper(*status.Data) == MDMDeliveryFailed {
+					refused = append(refused, detail)
+				} else {
+					details = append(details, detail)
 				}
 			}
 		}
 	}
 
-	detail := strings.Join(details, ", ")
+	detail := strings.Join(append(refused, details...), ", ")
+	// <<< OPENFRAME(windows-profile-hosts)
 	return &MDMWindowsProfilePayload{
 		HostUUID:      hostUUID,
 		Status:        &commandStatus,
@@ -1932,23 +1949,33 @@ func ExtractLocURIsFromProfileBytes(profileBytes []byte) []string {
 	}
 
 	var uris []string
-	for _, cmd := range cmds {
-		if cmd.XMLName.Local == CmdAtomic {
-			for _, nested := range cmd.ReplaceCommands {
-				if uri := nested.GetTargetURI(); uri != "" {
-					uris = append(uris, uri)
-				}
-			}
-			for _, nested := range cmd.AddCommands {
-				if uri := nested.GetTargetURI(); uri != "" {
-					uris = append(uris, uri)
-				}
-			}
-		} else if cmd.XMLName.Local == CmdReplace || cmd.XMLName.Local == CmdAdd {
+	// >>> OPENFRAME(windows-profile-hosts): direct assignments can upload Add/Replace with several Items.
+	shared := IsOpenframeSharedMode()
+	appendTargets := func(cmd SyncMLCmd) {
+		if !shared {
 			if uri := cmd.GetTargetURI(); uri != "" {
 				uris = append(uris, uri)
 			}
+			return
+		}
+		for _, item := range cmd.Items {
+			if item.Target != nil && *item.Target != "" {
+				uris = append(uris, *item.Target)
+			}
 		}
 	}
+	for _, cmd := range cmds {
+		if cmd.XMLName.Local == CmdAtomic {
+			for _, nested := range cmd.ReplaceCommands {
+				appendTargets(nested)
+			}
+			for _, nested := range cmd.AddCommands {
+				appendTargets(nested)
+			}
+		} else if cmd.XMLName.Local == CmdReplace || cmd.XMLName.Local == CmdAdd {
+			appendTargets(cmd)
+		}
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
 	return uris
 }

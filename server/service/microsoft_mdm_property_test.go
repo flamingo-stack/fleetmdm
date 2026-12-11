@@ -87,7 +87,8 @@ func newPBTESPSvc(
 	ds.GetWindowsMDMHostForReconcileFunc = func(ctx context.Context, hUUID string) (*fleet.WindowsHostReconcileInfo, error) {
 		return &fleet.WindowsHostReconcileInfo{HostID: 1, UUID: hUUID}, nil
 	}
-	ds.ListWindowsProfilesForReconcileByTeamFunc = func(ctx context.Context, teamID uint) ([]*fleet.WindowsProfileForReconcile, error) {
+	// OPENFRAME(windows-profile-hosts): recipient loading is bounded to the requested host IDs.
+	ds.ListWindowsProfilesForReconcileByTeamFunc = func(ctx context.Context, teamID uint, _ ...uint) ([]*fleet.WindowsProfileForReconcile, error) {
 		return nil, nil
 	}
 	ds.BulkGetHostLabelMembershipsFunc = func(ctx context.Context, hostIDs, labelIDs []uint) (map[uint]map[uint]struct{}, error) {

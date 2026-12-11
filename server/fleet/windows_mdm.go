@@ -46,6 +46,23 @@ type MDMWindowsConfigProfile struct {
 	UploadedAt       time.Time                   `db:"uploaded_at" json:"updated_at"` // NOTE: JSON field is still `updated_at` for historical reasons, would be an API breaking change
 }
 
+// >>> OPENFRAME(windows-profile-hosts)
+// OpenframeWindowsProfileHostStatus is the status for one explicitly assigned Windows host.
+type OpenframeWindowsProfileHostStatus struct {
+	HostID   uint              `db:"host_id" json:"host_id"`
+	HostUUID string            `db:"host_uuid" json:"host_uuid"`
+	Status   MDMDeliveryStatus `db:"status" json:"status"`
+	Detail   string            `db:"detail" json:"detail"`
+}
+
+// OpenframeWindowsProfileEnrollment reports the eligible hosts within a pinned tenant.
+type OpenframeWindowsProfileEnrollment struct {
+	Count   uint
+	HostIDs []uint
+}
+
+// <<< OPENFRAME(windows-profile-hosts)
+
 type windowsProfileValidator struct {
 	// Validator for SCEP profiles, to keep track of SCEP-specific profile validation
 	scepValidator *windowsSCEPProfileValidator
@@ -581,6 +598,8 @@ type MDMWindowsBulkUpsertHostProfilePayload struct {
 	Status        *MDMDeliveryStatus
 	Detail        string
 	Checksum      []byte
+	// OPENFRAME(windows-profile-hosts): removal commands are built for this exact set of profiles.
+	DesiredProfileUUIDs []string
 }
 
 type MDMWindowsProfileContents struct {
@@ -622,6 +641,10 @@ type WindowsProfileForReconcile struct {
 	IncludeMode      MDMProfileIncludeMode
 	IncludeLabels    []MDMProfileLabelRef
 	ExcludeLabels    []MDMProfileLabelRef
+	// >>> OPENFRAME(windows-profile-hosts): explicit recipients in shared Fleet.
+	RequireTargetHosts bool
+	TargetHostIDs      map[uint]struct{}
+	// <<< OPENFRAME(windows-profile-hosts)
 }
 
 func (p *WindowsProfileForReconcile) GetTeamID() uint                       { return p.TeamID }

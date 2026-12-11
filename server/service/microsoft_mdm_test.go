@@ -168,8 +168,9 @@ func TestGetPoliciesResponseSoapResponse(t *testing.T) {
 	require.Contains(t, string(outXML), fmt.Sprintf("<minimalKeyLength>%s</minimalKeyLength>", minKey))
 }
 
+// >>> OPENFRAME(windows-mdm-discovery-version): exercise newer clients and validate invalid requests — openframe/docs/windows-profile-assignment.md
 func TestValidSoapRequestWithDiscoverMsg(t *testing.T) {
-	requestBytes := []byte(`
+	const discoveryRequest = `
 	<s:Envelope xmlns:a="http://www.w3.org/2005/08/addressing" xmlns:s="http://www.w3.org/2003/05/soap-envelope">
 	<s:Header>
 		<a:Action s:mustUnderstand="1">http://schemas.microsoft.com/windows/management/2012/01/enrollment/IDiscoveryService/Discover</a:Action>
@@ -183,25 +184,48 @@ func TestValidSoapRequestWithDiscoverMsg(t *testing.T) {
 		<Discover xmlns="http://schemas.microsoft.com/windows/management/2012/01/enrollment">
 		<request xmlns:i="http://www.w3.org/2001/XMLSchema-instance">
 			<EmailAddress>demo@mdmwindows.com</EmailAddress>
-			<RequestVersion>5.0</RequestVersion>
+			<RequestVersion>%s</RequestVersion>
 			<DeviceType>CIMClient_Windows</DeviceType>
 			<ApplicationVersion>6.2.9200.2965</ApplicationVersion>
 			<OSEdition>48</OSEdition>
 			<AuthPolicies>
-			<AuthPolicy>OnPremise</AuthPolicy>
+			<AuthPolicy>%s</AuthPolicy>
 			<AuthPolicy>Federated</AuthPolicy>
 			</AuthPolicies>
 		</request>
 		</Discover>
 	</s:Body>
 	</s:Envelope>
-		  `)
+		  `
 
-	req, err := NewSoapRequest(requestBytes)
-	require.NoError(t, err)
-	err = req.IsValidDiscoveryMsg()
-	require.NoError(t, err)
+	for _, test := range []struct {
+		name    string
+		version string
+		policy  string
+		wantErr string
+	}{
+		{"minimum version", "4.0", syncml.AuthOnPremise, ""},
+		{"previous client", "5.0", syncml.AuthOnPremise, ""},
+		{"Windows 11 25H2", "9.0", syncml.AuthOnPremise, ""},
+		{"older version", "3.0", syncml.AuthOnPremise, "RequestVersion"},
+		{"malformed version", "9.0junk", syncml.AuthOnPremise, "RequestVersion"},
+		{"missing version", "", syncml.AuthOnPremise, "RequestVersion"},
+		{"unsupported authentication", "9.0", "Federated", "Request.AuthPolicies"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			req, err := NewSoapRequest([]byte(fmt.Sprintf(discoveryRequest, test.version, test.policy)))
+			require.NoError(t, err)
+			err = req.IsValidDiscoveryMsg()
+			if test.wantErr != "" {
+				require.ErrorContains(t, err, test.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
 }
+
+// <<< OPENFRAME(windows-mdm-discovery-version)
 
 func TestInvalidSoapRequestWithDiscoverMsg(t *testing.T) {
 	requestBytes := []byte(`
@@ -1754,7 +1778,8 @@ func TestGetESPCommands(t *testing.T) {
 		ds.GetWindowsMDMHostForReconcileFunc = func(ctx context.Context, hUUID string) (*fleet.WindowsHostReconcileInfo, error) {
 			return &fleet.WindowsHostReconcileInfo{HostID: 1, UUID: hUUID, TeamID: nil}, nil
 		}
-		ds.ListWindowsProfilesForReconcileByTeamFunc = func(ctx context.Context, teamID uint) ([]*fleet.WindowsProfileForReconcile, error) {
+		// OPENFRAME(windows-profile-hosts): recipient loading is bounded to the requested host IDs.
+		ds.ListWindowsProfilesForReconcileByTeamFunc = func(ctx context.Context, teamID uint, _ ...uint) ([]*fleet.WindowsProfileForReconcile, error) {
 			return []*fleet.WindowsProfileForReconcile{
 				{ProfileUUID: profile.ProfileUUID, ProfileName: profile.Name, TeamID: teamID, Checksum: []byte("c")},
 			}, nil

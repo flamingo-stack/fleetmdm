@@ -2399,7 +2399,9 @@ type Datastore interface {
 
 	// ListWindowsProfilesForReconcileByTeam is the per-host variant of the reconcile snapshot's profile loader: it loads only
 	// profiles for the host's team (team_id=0 is its own "no team" scope).
-	ListWindowsProfilesForReconcileByTeam(ctx context.Context, teamID uint) ([]*WindowsProfileForReconcile, error)
+	// >>> OPENFRAME(windows-profile-hosts): optionally load assignments for specific hosts.
+	ListWindowsProfilesForReconcileByTeam(ctx context.Context, teamID uint, hostIDs ...uint) ([]*WindowsProfileForReconcile, error)
+	// <<< OPENFRAME(windows-profile-hosts)
 
 	// BulkGetHostMDMWindowsProfilesByUUIDs returns the current host_mdm_windows_profiles rows for the given host UUIDs, grouped by
 	// host UUID.
@@ -2547,6 +2549,15 @@ type Datastore interface {
 	// An OS-update (software update) profile is tracked as the team's OS-update
 	// profile within the same transaction, failing if one already exists.
 	NewMDMWindowsConfigProfile(ctx context.Context, cp MDMWindowsConfigProfile, usesFleetVars []FleetVarName) (*MDMWindowsConfigProfile, error)
+
+	// >>> OPENFRAME(windows-profile-hosts): each method requires a tenant pin.
+	OpenframeCreateWindowsProfile(ctx context.Context, profile MDMWindowsConfigProfile, hostIDs []uint) (*MDMWindowsConfigProfile, error)
+	OpenframeListWindowsProfiles(ctx context.Context) ([]MDMWindowsConfigProfile, error)
+	OpenframeReplaceWindowsProfileHosts(ctx context.Context, profileUUID string, hostIDs []uint, assignmentGeneration int64) error
+	OpenframeListWindowsProfileStatus(ctx context.Context, profileUUID string) ([]OpenframeWindowsProfileHostStatus, error)
+	OpenframeCountEnrolledWindowsProfileHosts(ctx context.Context, hostIDs []uint, includeHostIDs bool) (OpenframeWindowsProfileEnrollment, error)
+	OpenframeResendWindowsProfile(ctx context.Context, profileUUID string, hostID uint) error
+	// <<< OPENFRAME(windows-profile-hosts)
 
 	// SetOrUpdateMDMWindowsConfigProfile creates or replaces a Windows profile.
 	// The profile gets replaced if it already exists for the same team and name

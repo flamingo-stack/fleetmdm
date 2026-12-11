@@ -766,6 +766,22 @@ type GetMDMWindowsProfilesSummaryFunc func(ctx context.Context, teamID *uint) (*
 
 type NewMDMWindowsConfigProfileFunc func(ctx context.Context, teamID uint, profileName string, data []byte, labelsInclude []string, labelsMembershipMode fleet.MDMLabelsMode, labelsExcludeAny []string) (*fleet.MDMWindowsConfigProfile, error)
 
+type OpenframeCreateWindowsProfileFunc func(ctx context.Context, profile fleet.MDMWindowsConfigProfile, hostIDs []uint) (*fleet.MDMWindowsConfigProfile, error)
+
+type OpenframeListWindowsProfilesFunc func(ctx context.Context) ([]fleet.MDMWindowsConfigProfile, error)
+
+type OpenframeGetWindowsProfileFunc func(ctx context.Context, profileUUID string) (*fleet.MDMWindowsConfigProfile, error)
+
+type OpenframeDeleteWindowsProfileFunc func(ctx context.Context, profileUUID string) error
+
+type OpenframeReplaceWindowsProfileHostsFunc func(ctx context.Context, profileUUID string, hostIDs []uint, assignmentGeneration int64) error
+
+type OpenframeListWindowsProfileStatusFunc func(ctx context.Context, profileUUID string) ([]fleet.OpenframeWindowsProfileHostStatus, error)
+
+type OpenframeCountEnrolledWindowsProfileHostsFunc func(ctx context.Context, hostIDs []uint, includeHostIDs bool) (fleet.OpenframeWindowsProfileEnrollment, error)
+
+type OpenframeResendWindowsProfileFunc func(ctx context.Context, profileUUID string, hostID uint) error
+
 type OpenframeSetHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uint, required bool) (uint, error)
 
 type OpenframeLockWindowsHostFunc func(ctx context.Context, hostID uint, message string) (bool, error)
@@ -2081,6 +2097,30 @@ type Service struct {
 
 	NewMDMWindowsConfigProfileFunc        NewMDMWindowsConfigProfileFunc
 	NewMDMWindowsConfigProfileFuncInvoked bool
+
+	OpenframeCreateWindowsProfileFunc        OpenframeCreateWindowsProfileFunc
+	OpenframeCreateWindowsProfileFuncInvoked bool
+
+	OpenframeListWindowsProfilesFunc        OpenframeListWindowsProfilesFunc
+	OpenframeListWindowsProfilesFuncInvoked bool
+
+	OpenframeGetWindowsProfileFunc        OpenframeGetWindowsProfileFunc
+	OpenframeGetWindowsProfileFuncInvoked bool
+
+	OpenframeDeleteWindowsProfileFunc        OpenframeDeleteWindowsProfileFunc
+	OpenframeDeleteWindowsProfileFuncInvoked bool
+
+	OpenframeReplaceWindowsProfileHostsFunc        OpenframeReplaceWindowsProfileHostsFunc
+	OpenframeReplaceWindowsProfileHostsFuncInvoked bool
+
+	OpenframeListWindowsProfileStatusFunc        OpenframeListWindowsProfileStatusFunc
+	OpenframeListWindowsProfileStatusFuncInvoked bool
+
+	OpenframeCountEnrolledWindowsProfileHostsFunc        OpenframeCountEnrolledWindowsProfileHostsFunc
+	OpenframeCountEnrolledWindowsProfileHostsFuncInvoked bool
+
+	OpenframeResendWindowsProfileFunc        OpenframeResendWindowsProfileFunc
+	OpenframeResendWindowsProfileFuncInvoked bool
 
 	OpenframeSetHostsDiskEncryptionFunc        OpenframeSetHostsDiskEncryptionFunc
 	OpenframeSetHostsDiskEncryptionFuncInvoked bool
@@ -4988,6 +5028,62 @@ func (s *Service) NewMDMWindowsConfigProfile(ctx context.Context, teamID uint, p
 	s.NewMDMWindowsConfigProfileFuncInvoked = true
 	s.mu.Unlock()
 	return s.NewMDMWindowsConfigProfileFunc(ctx, teamID, profileName, data, labelsInclude, labelsMembershipMode, labelsExcludeAny)
+}
+
+func (s *Service) OpenframeCreateWindowsProfile(ctx context.Context, profile fleet.MDMWindowsConfigProfile, hostIDs []uint) (*fleet.MDMWindowsConfigProfile, error) {
+	s.mu.Lock()
+	s.OpenframeCreateWindowsProfileFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeCreateWindowsProfileFunc(ctx, profile, hostIDs)
+}
+
+func (s *Service) OpenframeListWindowsProfiles(ctx context.Context) ([]fleet.MDMWindowsConfigProfile, error) {
+	s.mu.Lock()
+	s.OpenframeListWindowsProfilesFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeListWindowsProfilesFunc(ctx)
+}
+
+func (s *Service) OpenframeGetWindowsProfile(ctx context.Context, profileUUID string) (*fleet.MDMWindowsConfigProfile, error) {
+	s.mu.Lock()
+	s.OpenframeGetWindowsProfileFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeGetWindowsProfileFunc(ctx, profileUUID)
+}
+
+func (s *Service) OpenframeDeleteWindowsProfile(ctx context.Context, profileUUID string) error {
+	s.mu.Lock()
+	s.OpenframeDeleteWindowsProfileFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeDeleteWindowsProfileFunc(ctx, profileUUID)
+}
+
+func (s *Service) OpenframeReplaceWindowsProfileHosts(ctx context.Context, profileUUID string, hostIDs []uint, assignmentGeneration int64) error {
+	s.mu.Lock()
+	s.OpenframeReplaceWindowsProfileHostsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeReplaceWindowsProfileHostsFunc(ctx, profileUUID, hostIDs, assignmentGeneration)
+}
+
+func (s *Service) OpenframeListWindowsProfileStatus(ctx context.Context, profileUUID string) ([]fleet.OpenframeWindowsProfileHostStatus, error) {
+	s.mu.Lock()
+	s.OpenframeListWindowsProfileStatusFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeListWindowsProfileStatusFunc(ctx, profileUUID)
+}
+
+func (s *Service) OpenframeCountEnrolledWindowsProfileHosts(ctx context.Context, hostIDs []uint, includeHostIDs bool) (fleet.OpenframeWindowsProfileEnrollment, error) {
+	s.mu.Lock()
+	s.OpenframeCountEnrolledWindowsProfileHostsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeCountEnrolledWindowsProfileHostsFunc(ctx, hostIDs, includeHostIDs)
+}
+
+func (s *Service) OpenframeResendWindowsProfile(ctx context.Context, profileUUID string, hostID uint) error {
+	s.mu.Lock()
+	s.OpenframeResendWindowsProfileFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeResendWindowsProfileFunc(ctx, profileUUID, hostID)
 }
 
 func (s *Service) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error) {

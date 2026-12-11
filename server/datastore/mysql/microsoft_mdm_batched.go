@@ -97,9 +97,24 @@ func (ds *Datastore) GetWindowsMDMHostForReconcile(ctx context.Context, hostUUID
 
 // ListWindowsProfilesForReconcileByTeam is the per-host variant of the snapshot's profile loader: it loads only profiles for the
 // host's team. team_id=0 is its own team (the "no team" scope); a host with a real team does NOT inherit team_id=0 profiles.
-func (ds *Datastore) ListWindowsProfilesForReconcileByTeam(ctx context.Context, teamID uint) ([]*fleet.WindowsProfileForReconcile, error) {
-	return ds.listWindowsProfilesForReconcileTransaction(ctx, ds.reader(ctx), &teamID)
+// >>> OPENFRAME(windows-profile-hosts): load explicit recipients for the requested host window.
+func (ds *Datastore) ListWindowsProfilesForReconcileByTeam(ctx context.Context, teamID uint, hostIDs ...uint) ([]*fleet.WindowsProfileForReconcile, error) {
+	if !openframeSharedMode(ctx) {
+		return ds.listWindowsProfilesForReconcileTransaction(ctx, ds.reader(ctx), &teamID)
+	}
+	var profiles []*fleet.WindowsProfileForReconcile
+	err := ds.withReadTx(ctx, func(tx common_mysql.DBReadTx) error {
+		var err error
+		profiles, err = ds.listWindowsProfilesForReconcileTransaction(ctx, tx, &teamID)
+		if err != nil {
+			return err
+		}
+		return loadOpenframeWindowsProfileHosts(ctx, tx, profiles, hostIDs)
+	})
+	return profiles, err
 }
+
+// <<< OPENFRAME(windows-profile-hosts)
 
 // BulkGetHostMDMWindowsProfilesByUUIDs returns the current host_mdm_windows_profiles rows for the given host UUIDs, grouped by
 // host UUID.
@@ -299,21 +314,27 @@ func (ds *Datastore) bulkGetHostMDMWindowsProfilesByUUIDsTransaction(
 		return out, nil
 	}
 
-	const stmt = `
+	stmt := `
 		SELECT
-			profile_uuid,
-			host_uuid,
-			profile_name,
-			status,
-			operation_type,
-			COALESCE(detail, '') AS detail,
-			command_uuid,
-			retries,
-			checksum,
-			secrets_updated_at
-		FROM host_mdm_windows_profiles
-		WHERE host_uuid IN (?)
+			s.profile_uuid,
+			s.host_uuid,
+			s.profile_name,
+			s.status,
+			s.operation_type,
+			COALESCE(s.detail, '') AS detail,
+			s.command_uuid,
+			s.retries,
+			s.checksum,
+			s.secrets_updated_at
+		FROM host_mdm_windows_profiles s
+		WHERE s.host_uuid IN (?)
 	`
+	// >>> OPENFRAME(windows-profile-hosts): device identity belongs to the attributed host and tenant.
+	if openframeSharedMode(ctx) {
+		stmt += ` AND EXISTS (
+			SELECT 1 FROM hosts h WHERE h.id = s.host_id AND h.team_id = s.team_id AND h.uuid = s.host_uuid)`
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
 
 	q, args, err := sqlx.In(stmt, hostUUIDs)
 	if err != nil {
@@ -372,6 +393,14 @@ func (ds *Datastore) GetWindowsProfileReconcileSnapshot(ctx context.Context, aft
 			hostIDs = append(hostIDs, h.HostID)
 			hostUUIDs = append(hostUUIDs, h.UUID)
 		}
+
+		// >>> OPENFRAME(windows-profile-hosts): load recipient assignments in the same snapshot.
+		if openframeSharedMode(ctx) {
+			if err := loadOpenframeWindowsProfileHosts(ctx, tx, allProfiles, hostIDs); err != nil {
+				return err
+			}
+		}
+		// <<< OPENFRAME(windows-profile-hosts)
 
 		labelIDSet := make(map[uint]struct{})
 		for _, p := range allProfiles {

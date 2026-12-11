@@ -335,6 +335,10 @@ config update, so set the instance's flag before the addresses are written. A te
 Windows MDM off clears only its own hosts' `host_mdm_windows_profiles` rows
 (`CleanupAllHostMDMProfilesForPlatform`, `server/datastore/mysql/mdm.go`); unpinned, the cleanup stays
 instance-wide as upstream.
+
+In shared mode, Windows profiles use explicit host recipients and tenant-attributed delivery state.
+See [Windows profile assignments](windows-profile-assignment.md).
+
 Every cluster on the shared database writes the same row at boot, so the values must be identical
 on all of them; different values would flip the row on each restart. Set the URL before the
 Android enterprise is created and do not change it afterwards: the proxy finds the enterprise by

@@ -691,17 +691,42 @@ func deleteHosts(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint) error 
 
 	// load host uuid and platform for the MDM tables that rely on this to be cleared.
 	type hostInfo struct {
+		ID       uint   `db:"id"` // OPENFRAME(windows-profile-hosts)
 		UUID     string `db:"uuid"`
 		Platform string `db:"platform"`
 	}
 	var hostInfos []hostInfo
-	stmt, args, err := sqlx.In(`SELECT uuid, platform FROM hosts WHERE id IN (?)`, hostIDs)
+	stmt, args, err := sqlx.In(`SELECT id, uuid, platform FROM hosts WHERE id IN (?)`, hostIDs)
 	if err != nil {
 		return ctxerr.Wrapf(ctx, err, "building select statement for host uuids")
 	}
+	// >>> OPENFRAME(windows-profile-hosts): stop pending profiles before removing the host.
+	shared := openframeSharedMode(ctx)
+	if shared {
+		if teamID, pinned := fleet.OpenframeTeamID(ctx); pinned {
+			stmt += " AND team_id = ?"
+			args = append(args, teamID)
+		}
+		stmt += " ORDER BY id FOR UPDATE"
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
 	if err := sqlx.SelectContext(ctx, tx, &hostInfos, stmt, args...); err != nil {
 		return ctxerr.Wrapf(ctx, err, "get uuid and platform for hosts %v", hostIDs)
 	}
+	// >>> OPENFRAME(windows-profile-hosts)
+	if shared {
+		if len(hostInfos) == 0 {
+			return nil
+		}
+		hostIDs = make([]uint, 0, len(hostInfos))
+		for _, info := range hostInfos {
+			hostIDs = append(hostIDs, info.ID)
+		}
+		if err := cleanupOpenframeWindowsProfileHostDelivery(ctx, tx, hostIDs, false); err != nil {
+			return err
+		}
+	}
+	// <<< OPENFRAME(windows-profile-hosts)
 
 	hostUUIDs := make([]string, 0, len(hostInfos))
 	for _, info := range hostInfos {
@@ -746,6 +771,11 @@ func deleteHosts(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint) error 
 			if err != nil {
 				return ctxerr.Wrapf(ctx, err, "building delete statement for %s for hosts %v", table, hostUUIDs)
 			}
+			// >>> OPENFRAME(windows-profile-hosts): leave another host's attributed rows untouched.
+			if shared && table == "host_mdm_windows_profiles" {
+				stmt += " AND host_id IS NULL"
+			}
+			// <<< OPENFRAME(windows-profile-hosts)
 			if _, err := tx.ExecContext(ctx, stmt, args...); err != nil {
 				return ctxerr.Wrapf(ctx, err, "deleting %s for host uuids %v", table, hostUUIDs)
 			}
@@ -3732,6 +3762,14 @@ func (ds *Datastore) AddHostsToTeam(ctx context.Context, params *fleet.AddHostsT
 				if _, err := tx.ExecContext(ctx, query, args...); err != nil {
 					return ctxerr.Wrap(ctx, err, "exec AddHostsToTeam")
 				}
+
+				// >>> OPENFRAME(windows-profile-hosts): assignments cannot follow a host into another team.
+				if openframeSharedMode(ctx) {
+					if err := cleanupOpenframeWindowsProfileHostsOnTeamChange(ctx, tx, hostIDsBatch); err != nil {
+						return err
+					}
+				}
+				// <<< OPENFRAME(windows-profile-hosts)
 
 				if err := cleanupDiskEncryptionKeysOnTeamChangeDB(ctx, tx, hostIDsBatch, teamID); err != nil {
 					return ctxerr.Wrap(ctx, err, "AddHostsToTeam cleanup disk encryption keys")

@@ -8,6 +8,25 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// OPENFRAME(windows-profile-hosts)
+func TestOpenframeWindowsProfileWithoutHostsDoesNotApply(t *testing.T) {
+	team := uint(1)
+	host := &fleet.WindowsHostReconcileInfo{HostID: 1, UUID: "host-1", TeamID: &team}
+	profile := &fleet.WindowsProfileForReconcile{ProfileUUID: "profile-1", TeamID: team, RequireTargetHosts: true}
+	profiles := map[uint][]*fleet.WindowsProfileForReconcile{team: {profile}}
+
+	install, remove := ComputeWindowsReconcileDeltas([]*fleet.WindowsHostReconcileInfo{host}, nil, nil, profiles, nil)
+	require.Empty(t, install)
+	require.Empty(t, remove)
+	require.Empty(t, DesiredWindowsProfileUUIDsByHost([]*fleet.WindowsHostReconcileInfo{host}, nil, profiles))
+
+	profile.TargetHostIDs = map[uint]struct{}{host.HostID: {}}
+	install, remove = ComputeWindowsReconcileDeltas([]*fleet.WindowsHostReconcileInfo{host}, nil, nil, profiles, nil)
+	require.Len(t, install, 1)
+	require.Empty(t, remove)
+	require.Equal(t, []string{profile.ProfileUUID}, DesiredWindowsProfileUUIDsByHost([]*fleet.WindowsHostReconcileInfo{host}, nil, profiles)[host.UUID])
+}
+
 // deltaSet collapses a delta slice (install or remove) into a set of "hostUUID|profileUUID" keys so assertions don't depend on
 // slice order.
 func deltaSet(payloads []*fleet.MDMWindowsProfilePayload) map[string]struct{} {

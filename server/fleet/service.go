@@ -1244,6 +1244,17 @@ type Service interface {
 	// the specified team.
 	NewMDMWindowsConfigProfile(ctx context.Context, teamID uint, profileName string, data []byte, labelsInclude []string, labelsMembershipMode MDMLabelsMode, labelsExcludeAny []string) (*MDMWindowsConfigProfile, error)
 
+	// >>> OPENFRAME(windows-profile-hosts): pinned Windows profile management.
+	OpenframeCreateWindowsProfile(ctx context.Context, profile MDMWindowsConfigProfile, hostIDs []uint) (*MDMWindowsConfigProfile, error)
+	OpenframeListWindowsProfiles(ctx context.Context) ([]MDMWindowsConfigProfile, error)
+	OpenframeGetWindowsProfile(ctx context.Context, profileUUID string) (*MDMWindowsConfigProfile, error)
+	OpenframeDeleteWindowsProfile(ctx context.Context, profileUUID string) error
+	OpenframeReplaceWindowsProfileHosts(ctx context.Context, profileUUID string, hostIDs []uint, assignmentGeneration int64) error
+	OpenframeListWindowsProfileStatus(ctx context.Context, profileUUID string) ([]OpenframeWindowsProfileHostStatus, error)
+	OpenframeCountEnrolledWindowsProfileHosts(ctx context.Context, hostIDs []uint, includeHostIDs bool) (OpenframeWindowsProfileEnrollment, error)
+	OpenframeResendWindowsProfile(ctx context.Context, profileUUID string, hostID uint) error
+	// <<< OPENFRAME(windows-profile-hosts)
+
 	// >>> OPENFRAME(windows-disk-encryption): BitLocker required per host — openframe/docs/windows-disk-encryption.md
 	// OpenframeSetHostsDiskEncryption requires the Windows hosts to encrypt, or lifts that, and returns how many hosts it
 	// applied to.
