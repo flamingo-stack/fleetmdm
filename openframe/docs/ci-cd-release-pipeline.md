@@ -15,6 +15,7 @@ These workflows are **net-new** (added by the fork, not present upstream):
 | [`.github/workflows/test.yml`](../../.github/workflows/test.yml) | PR validation (build + sign + server image scan, no publish) |
 | [`.github/workflows/changes.yaml`](../../.github/workflows/changes.yaml) | Reusable path-filter (server / client / helm / trivy) |
 | [`.github/workflows/sync-upstream.yml`](../../.github/workflows/sync-upstream.yml) | Scheduled merge from `fleetdm/fleet` |
+| [`.github/workflows/ca-bundle.yml`](../../.github/workflows/ca-bundle.yml) | Daily check that the CA bundle orbit gives osqueryd is current; `release.yml` runs it before building the client ([agent-verify-server-tls.md](agent-verify-server-tls.md#keeping-the-bundle-current)) |
 | [`.github/steps/sign-macos-package/action.yml`](../../.github/steps/sign-macos-package/action.yml) | macOS sign + notarize |
 | [`.github/steps/sign-windows-package/action.yml`](../../.github/steps/sign-windows-package/action.yml) | Windows sign (Azure Trusted Signing) |
 | [`.github/steps/trivy/action.yml`](../../.github/steps/trivy/action.yml) | Trivy scan of the server image a PR builds |
@@ -156,6 +157,7 @@ re-apply.
 | `.github/workflows/test.yml` | new | PR build/sign validation |
 | `.github/workflows/changes.yaml` | new | Reusable path filter |
 | `.github/workflows/sync-upstream.yml` | new | Scheduled upstream merge |
+| `.github/workflows/ca-bundle.yml` | new | Daily and pre-release CA bundle check |
 | `.github/steps/sign-macos-package/action.yml` | new | macOS sign + notarize |
 | `.github/steps/sign-windows-package/action.yml` | new | Windows Azure Trusted Signing |
 | `.github/steps/trivy/action.yml` | new | Trivy scan of the PR server image |
