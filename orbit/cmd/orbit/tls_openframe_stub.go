@@ -8,3 +8,7 @@ import "crypto/x509"
 func osTrustStoreCandidates() ([]*x509.Certificate, error) {
 	return nil, nil
 }
+
+func osTrustedForTLSServers([]*x509.Certificate) ([]*x509.Certificate, error) {
+	return nil, nil
+}

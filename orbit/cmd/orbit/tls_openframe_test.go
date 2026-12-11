@@ -324,7 +324,10 @@ func TestOSTrustedRoots(t *testing.T) {
 		require.Empty(t, roots)
 	}
 	for _, root := range roots {
-		require.NotEmpty(t, trustedForTLSServers([]*x509.Certificate{root}), "%s", root.Subject)
+		require.True(t, isSelfSignedCA(root), "%s", root.Subject)
+		if runtime.GOOS == "windows" {
+			require.NotEmpty(t, trustedForTLSServers([]*x509.Certificate{root}), "%s", root.Subject)
+		}
 	}
 }
 

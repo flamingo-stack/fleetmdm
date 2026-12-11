@@ -1,4 +1,4 @@
-// OPENFRAME(agent-verify-server-tls): candidate roots for the osquery CA bundle from the Windows ROOT store — openframe/docs/agent-verify-server-tls.md
+// OPENFRAME(agent-verify-server-tls): candidate roots for the osquery CA bundle from the Windows ROOT store, kept when CryptoAPI trusts them for TLS servers — openframe/docs/agent-verify-server-tls.md
 package main
 
 import (
@@ -37,4 +37,8 @@ func osTrustStoreCandidates() ([]*x509.Certificate, error) {
 			certs = append(certs, cert)
 		}
 	}
+}
+
+func osTrustedForTLSServers(roots []*x509.Certificate) ([]*x509.Certificate, error) {
+	return trustedForTLSServers(roots), nil
 }

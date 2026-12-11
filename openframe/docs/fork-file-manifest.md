@@ -111,7 +111,7 @@ server/datastore/mysql/openframe_windows_wipe_test.go
 orbit/cmd/orbit/openframe_identifier_test.go        # `orbit uuid` identifier-file tests
 orbit/cmd/orbit/tls_openframe.go                    # openframe mode: drop a stored --insecure, CA bundle for osqueryd
 orbit/cmd/orbit/tls_openframe_windows.go            # osqueryd CA bundle: candidate roots from the Windows ROOT store
-orbit/cmd/orbit/tls_openframe_darwin.go             # osqueryd CA bundle: candidate roots from the macOS System keychain
+orbit/cmd/orbit/tls_openframe_darwin.go             # osqueryd CA bundle: candidate roots from the macOS System keychain, kept by the admin trust settings
 orbit/cmd/orbit/tls_openframe_stub.go               # osqueryd CA bundle: no OS roots on other platforms
 orbit/cmd/orbit/tls_openframe_test.go
 orbit/cmd/orbit/tls_openframe_darwin_test.go

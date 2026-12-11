@@ -59,15 +59,22 @@ func osTrustedRoots() ([]*x509.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
-	return trustedForTLSServers(candidates), nil
+	var roots []*x509.Certificate
+	for _, cert := range candidates {
+		if isSelfSignedCA(cert) {
+			roots = append(roots, cert)
+		}
+	}
+	return osTrustedForTLSServers(roots)
 }
 
-func trustedForTLSServers(candidates []*x509.Certificate) []*x509.Certificate {
+// trustedForTLSServers keeps the roots the platform verifier accepts as TLS servers. It
+// suits Windows only: on macOS the Security framework applies its server-certificate
+// rules (825 days at most, a server-auth usage entry) to the root itself and rejects
+// nearly every real root, so macOS reads the trust settings instead.
+func trustedForTLSServers(roots []*x509.Certificate) []*x509.Certificate {
 	var trusted []*x509.Certificate
-	for _, cert := range candidates {
-		if !isSelfSignedCA(cert) {
-			continue
-		}
+	for _, cert := range roots {
 		opts := x509.VerifyOptions{KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 		if _, err := cert.Verify(opts); err == nil {
 			trusted = append(trusted, cert)
