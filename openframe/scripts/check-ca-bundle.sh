@@ -38,6 +38,25 @@ if [ $# -eq 0 ]; then
   fi
 fi
 
+now=$(date -u +%Y%m%d%H%M%S)
+
+# Writes a certificate's notAfter as YYYYMMDDHHMMSS (UTC). openssl -checkend is not used:
+# LibreSSL (macOS's /usr/bin/openssl) reports a root whose dates are GeneralizedTime
+# before 2050, such as Certum Trusted Network CA 2, as expired at any offset.
+not_after() {
+  local end
+  end=$(openssl x509 -in "$1" -noout -enddate | sed 's/^notAfter=//')
+  awk -v end="$end" 'BEGIN {
+    split(end, f, " ")
+    month = index("JanFebMarAprMayJunJulAugSepOctNovDec", f[1])
+    if (month == 0 || f[4] !~ /^[0-9][0-9][0-9][0-9]$/ || f[5] != "GMT" || split(f[3], t, ":") != 3) exit 1
+    printf "%04d%02d%02d%02d%02d%02d\n", f[4], (month + 2) / 3, f[2], t[1], t[2], t[3]
+  }' || {
+    echo "FAIL cannot read the notAfter date \"$end\" of $1 (not a bundle problem)" >&2
+    exit 2
+  }
+}
+
 # Writes one line per certificate of a PEM bundle: SHA-256 fingerprint, a tab, the subject.
 # With "expired" as the second argument, writes only the certificates that have expired.
 list_certs() {
@@ -48,11 +67,14 @@ list_certs() {
     file != "" { print > file }
     /-----END CERTIFICATE-----/ { close(file); file = "" }
   ' "$1"
-  local cert fingerprint subject
+  local cert end fingerprint subject
   for cert in "$dir"/*.pem; do
     [ -e "$cert" ] || continue
-    if [ "$2" = expired ] && openssl x509 -in "$cert" -noout -checkend 0 >/dev/null; then
-      continue
+    if [ "$2" = expired ]; then
+      end=$(not_after "$cert") || exit 2
+      if [ "$end" -gt "$now" ]; then
+        continue
+      fi
     fi
     fingerprint=$(openssl x509 -in "$cert" -noout -fingerprint -sha256 | sed 's/^.*=//; s/://g')
     subject=$(openssl x509 -in "$cert" -noout -subject | sed 's/^subject= *//')
