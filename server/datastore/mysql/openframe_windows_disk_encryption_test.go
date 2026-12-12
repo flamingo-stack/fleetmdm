@@ -357,3 +357,157 @@ func TestOpenframeDiskEncryptionResultGoesWithTheKey(t *testing.T) {
 		})
 	}
 }
+
+func (f *openframeWindowsMDMFixture) diskEncryptionGeneration(t *testing.T, teamID uint) int64 {
+	var generation int64
+	require.NoError(t, sqlx.GetContext(t.Context(), f.ds.reader(t.Context()), &generation,
+		`SELECT generation FROM openframe_team_disk_encryption WHERE team_id = ?`, teamID))
+	return generation
+}
+
+func TestOpenframeDiskEncryptionReplaceTwoTenants(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	a1, a2, a3 := f.host(t, "de-a1", "uuid-de-a1", f.teamA.ID), f.host(t, "de-a2", "uuid-de-a2", f.teamA.ID), f.host(t, "de-a3", "uuid-de-a3", f.teamA.ID)
+	b1 := f.host(t, "de-b1", "uuid-de-b1", f.teamB.ID)
+	mac := f.host(t, "de-mac", "uuid-de-mac", f.teamA.ID)
+	f.exec(t, `UPDATE hosts SET platform = 'darwin' WHERE id = ?`, mac.ID)
+	ctxA, ctxB := openframeDiskEncryptionCtx(t.Context(), f.teamA.ID), openframeDiskEncryptionCtx(t.Context(), f.teamB.ID)
+	const missing = 999999
+	_, err := f.ds.OpenframeSetHostsDiskEncryption(ctxB, []uint{b1.ID}, true)
+	require.NoError(t, err)
+
+	replaced, err := f.ds.OpenframeReplaceHostsDiskEncryption(ctxA, []uint{a1.ID, a2.ID, b1.ID, mac.ID, missing, a1.ID}, 1, nil)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 2, Added: 2}, replaced)
+	f.requireAsked(t, a1, true, true)
+	f.requireAsked(t, a2, true, true)
+	f.requireAsked(t, a3, false, false)
+	f.requireAsked(t, b1, true, true)
+	require.Zero(t, f.count(t, `SELECT COUNT(*) FROM openframe_host_disk_encryption WHERE host_id = ?`, mac.ID))
+
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctxA, a2, "no TPM found", false))
+	replaced, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctxA, []uint{a2.ID, a3.ID}, 2, nil)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 2, Added: 1, Lifted: 1}, replaced)
+	f.requireAsked(t, a1, false, true)
+	f.requireAsked(t, a2, true, true)
+	f.requireAsked(t, a3, true, true)
+	f.requireAsked(t, b1, true, true)
+	require.Equal(t, "no TPM found", f.diskEncryptionRow(t, a2).ClientError, "a host that stays keeps its result")
+
+	replaced, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctxB, []uint{a1.ID, a2.ID}, 1, nil)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Lifted: 1}, replaced, "another tenant's hosts are neither required nor lifted")
+	f.requireAsked(t, b1, false, true)
+	f.requireAsked(t, a2, true, true)
+	f.requireAsked(t, a3, true, true)
+
+	replaced, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctxA, []uint{}, 3, nil)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Lifted: 2}, replaced)
+	for _, h := range []*fleet.Host{a1, a2, a3} {
+		f.requireAsked(t, h, false, true)
+	}
+	require.EqualValues(t, 3, f.diskEncryptionGeneration(t, f.teamA.ID))
+	require.EqualValues(t, 1, f.diskEncryptionGeneration(t, f.teamB.ID))
+}
+
+func TestOpenframeDiskEncryptionReplaceGeneration(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	a1, a2 := f.host(t, "de-a1", "uuid-de-a1", f.teamA.ID), f.host(t, "de-a2", "uuid-de-a2", f.teamA.ID)
+	ctx := openframeDiskEncryptionCtx(t.Context(), f.teamA.ID)
+
+	replaced, err := f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{a1.ID}, 0, nil)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 1, Added: 1}, replaced)
+	_, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{a1.ID, a2.ID}, 0, nil)
+	require.NoError(t, err, "without a generation every call applies")
+	f.requireAsked(t, a2, true, true)
+
+	_, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{a1.ID}, 5, nil)
+	require.NoError(t, err)
+	f.requireAsked(t, a2, false, true)
+
+	replaced, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{a2.ID}, 5, nil)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 1}, replaced, "the last generation again changes nothing")
+	f.requireAsked(t, a1, true, true)
+	f.requireAsked(t, a2, false, true)
+
+	for _, stale := range []int64{4, 0} {
+		_, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{a2.ID}, stale, nil)
+		var conflict *fleet.ConflictError
+		require.ErrorAs(t, err, &conflict, "generation %d", stale)
+		f.requireAsked(t, a1, true, true)
+		f.requireAsked(t, a2, false, true)
+	}
+	require.EqualValues(t, 5, f.diskEncryptionGeneration(t, f.teamA.ID))
+
+	replaced, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{a2.ID}, 6, nil)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 1, Added: 1, Lifted: 1}, replaced)
+}
+
+func TestOpenframeDiskEncryptionReplaceMaxLift(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	a1, a2, a3 := f.host(t, "de-a1", "uuid-de-a1", f.teamA.ID), f.host(t, "de-a2", "uuid-de-a2", f.teamA.ID), f.host(t, "de-a3", "uuid-de-a3", f.teamA.ID)
+	ctx := openframeDiskEncryptionCtx(t.Context(), f.teamA.ID)
+	_, err := f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{a1.ID, a2.ID}, 1, nil)
+	require.NoError(t, err)
+
+	_, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{a3.ID}, 2, new(uint(1)))
+	var invalid *fleet.InvalidArgumentError
+	require.ErrorAs(t, err, &invalid)
+	f.requireAsked(t, a1, true, true)
+	f.requireAsked(t, a2, true, true)
+	f.requireAsked(t, a3, false, false)
+	require.EqualValues(t, 1, f.diskEncryptionGeneration(t, f.teamA.ID), "a refused call keeps the generation")
+
+	replaced, err := f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{a3.ID}, 2, new(uint(2)))
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 1, Added: 1, Lifted: 2}, replaced)
+
+	replaced, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{a1.ID, a3.ID}, 3, new(uint(0)))
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 2, Added: 1}, replaced, "adding hosts is not limited")
+}
+
+func TestOpenframeDiskEncryptionReplaceWithoutTenant(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	a, b := f.host(t, "de-a", "uuid-de-a", f.teamA.ID), f.host(t, "de-b", "uuid-de-b", f.teamB.ID)
+
+	_, err := f.ds.OpenframeReplaceHostsDiskEncryption(openframeSharedCtx(t.Context()), []uint{a.ID}, 1, nil)
+	require.Error(t, err, "shared mode needs a tenant")
+	f.requireAsked(t, a, false, false)
+
+	ctx := fleet.NewOpenframeModeContext(t.Context())
+	replaced, err := f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{a.ID, b.ID}, 1, nil)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 2, Added: 2}, replaced)
+	replaced, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctx, []uint{b.ID}, 2, nil)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 1, Lifted: 1}, replaced)
+	f.requireAsked(t, a, false, true)
+	f.requireAsked(t, b, true, true)
+	require.EqualValues(t, 2, f.diskEncryptionGeneration(t, 0))
+}
+
+func TestOpenframeDiskEncryptionReplaceMoreHostsThanABatch(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	a, b := f.host(t, "de-a", "uuid-de-a", f.teamA.ID), f.host(t, "de-b", "uuid-de-b", f.teamA.ID)
+	const inSecondBatch = 2000000
+	f.exec(t, `UPDATE hosts SET id = ? WHERE id = ?`, inSecondBatch, b.ID)
+	b.ID = inSecondBatch
+	ids := []uint{a.ID}
+	for i := range uint(openframeDiskEncryptionBatchSize) {
+		ids = append(ids, 900000+i)
+	}
+	ids = append(ids, b.ID)
+	ctx := openframeDiskEncryptionCtx(t.Context(), f.teamA.ID)
+
+	replaced, err := f.ds.OpenframeReplaceHostsDiskEncryption(ctx, ids, 1, nil)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 2, Added: 2}, replaced)
+	f.requireAsked(t, a, true, true)
+	f.requireAsked(t, b, true, true)
+}

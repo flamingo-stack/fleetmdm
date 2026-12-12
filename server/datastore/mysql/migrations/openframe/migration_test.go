@@ -38,6 +38,7 @@ func TestAllOpenframeMigrationsRegistered(t *testing.T) {
 		20261201000001, // AddHostDiskEncryptionTable
 		20261202000001, // AddWindowsProfileAssignments
 		20261203000001, // AddWindowsProfileAssignmentGeneration
+		20261212000001, // AddDiskEncryptionGeneration
 	}
 
 	var got []int64

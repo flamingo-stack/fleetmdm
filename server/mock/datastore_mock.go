@@ -870,6 +870,8 @@ type OpenframeCancelWindowsWipeFunc func(ctx context.Context, wipe fleet.Openfra
 
 type OpenframeSetHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uint, required bool) (uint, error)
 
+type OpenframeReplaceHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uint, generation int64, maxLift *uint) (fleet.OpenframeDiskEncryptionReplaced, error)
+
 type OpenframeHostDiskEncryptionFunc func(ctx context.Context, host *fleet.Host) (fleet.OpenframeDiskEncryption, error)
 
 type OpenframeRecordDiskEncryptionResultFunc func(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error
@@ -3445,6 +3447,9 @@ type DataStore struct {
 
 	OpenframeSetHostsDiskEncryptionFunc        OpenframeSetHostsDiskEncryptionFunc
 	OpenframeSetHostsDiskEncryptionFuncInvoked bool
+
+	OpenframeReplaceHostsDiskEncryptionFunc        OpenframeReplaceHostsDiskEncryptionFunc
+	OpenframeReplaceHostsDiskEncryptionFuncInvoked bool
 
 	OpenframeHostDiskEncryptionFunc        OpenframeHostDiskEncryptionFunc
 	OpenframeHostDiskEncryptionFuncInvoked bool
@@ -8367,6 +8372,13 @@ func (s *DataStore) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs
 	s.OpenframeSetHostsDiskEncryptionFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeSetHostsDiskEncryptionFunc(ctx, hostIDs, required)
+}
+
+func (s *DataStore) OpenframeReplaceHostsDiskEncryption(ctx context.Context, hostIDs []uint, generation int64, maxLift *uint) (fleet.OpenframeDiskEncryptionReplaced, error) {
+	s.mu.Lock()
+	s.OpenframeReplaceHostsDiskEncryptionFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeReplaceHostsDiskEncryptionFunc(ctx, hostIDs, generation, maxLift)
 }
 
 func (s *DataStore) OpenframeHostDiskEncryption(ctx context.Context, host *fleet.Host) (fleet.OpenframeDiskEncryption, error) {

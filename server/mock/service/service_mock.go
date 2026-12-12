@@ -784,6 +784,8 @@ type OpenframeResendWindowsProfileFunc func(ctx context.Context, profileUUID str
 
 type OpenframeSetHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uint, required bool) (uint, error)
 
+type OpenframeReplaceHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uint, generation int64, maxLift *uint) (fleet.OpenframeDiskEncryptionReplaced, error)
+
 type OpenframeLockWindowsHostFunc func(ctx context.Context, hostID uint, message string) (bool, error)
 
 type NewMDMUnsupportedConfigProfileFunc func(ctx context.Context, teamID uint, filename string) error
@@ -2124,6 +2126,9 @@ type Service struct {
 
 	OpenframeSetHostsDiskEncryptionFunc        OpenframeSetHostsDiskEncryptionFunc
 	OpenframeSetHostsDiskEncryptionFuncInvoked bool
+
+	OpenframeReplaceHostsDiskEncryptionFunc        OpenframeReplaceHostsDiskEncryptionFunc
+	OpenframeReplaceHostsDiskEncryptionFuncInvoked bool
 
 	OpenframeLockWindowsHostFunc        OpenframeLockWindowsHostFunc
 	OpenframeLockWindowsHostFuncInvoked bool
@@ -5091,6 +5096,13 @@ func (s *Service) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs [
 	s.OpenframeSetHostsDiskEncryptionFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeSetHostsDiskEncryptionFunc(ctx, hostIDs, required)
+}
+
+func (s *Service) OpenframeReplaceHostsDiskEncryption(ctx context.Context, hostIDs []uint, generation int64, maxLift *uint) (fleet.OpenframeDiskEncryptionReplaced, error) {
+	s.mu.Lock()
+	s.OpenframeReplaceHostsDiskEncryptionFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeReplaceHostsDiskEncryptionFunc(ctx, hostIDs, generation, maxLift)
 }
 
 func (s *Service) OpenframeLockWindowsHost(ctx context.Context, hostID uint, message string) (bool, error) {

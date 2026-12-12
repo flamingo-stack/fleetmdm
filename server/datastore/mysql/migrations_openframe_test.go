@@ -500,3 +500,30 @@ func TestMigrateOpenframeWindowsEnrollmentsTeamID(t *testing.T) {
 
 	require.NoError(t, ds.MigrateOpenframe(ctx))
 }
+
+func TestMigrateOpenframeDiskEncryptionGeneration(t *testing.T) {
+	ds := CreateMySQLDS(t)
+	ctx := t.Context()
+	db := ds.writer(ctx)
+	showCreate := func(table string) string {
+		var row struct {
+			Table  string `db:"Table"`
+			Create string `db:"Create Table"`
+		}
+		require.NoError(t, sqlx.GetContext(ctx, db, &row, `SHOW CREATE TABLE `+table))
+		return row.Create
+	}
+	const index = `KEY "idx_openframe_host_disk_encryption_team_required" ("team_id","required")`
+	fromSchema := showCreate("openframe_team_disk_encryption")
+	require.Contains(t, showCreate("openframe_host_disk_encryption"), index)
+
+	_, err := db.ExecContext(ctx, `DROP TABLE openframe_team_disk_encryption`)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, `DROP INDEX idx_openframe_host_disk_encryption_team_required ON openframe_host_disk_encryption`)
+	require.NoError(t, err)
+	require.NoError(t, ds.MigrateOpenframe(ctx))
+	require.NoError(t, ds.MigrateOpenframe(ctx))
+
+	require.Equal(t, fromSchema, showCreate("openframe_team_disk_encryption"))
+	require.Contains(t, showCreate("openframe_host_disk_encryption"), index)
+}
