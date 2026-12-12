@@ -3,9 +3,11 @@
 package mysql
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -14,7 +16,10 @@ import (
 	"github.com/jmoiron/sqlx"
 )
 
-const openframeDiskEncryptionBatchSize = 1000
+const (
+	openframeDiskEncryptionBatchSize       = 1000
+	staleOpenframeDiskEncryptionGeneration = "Windows disk encryption generation is stale"
+)
 
 func openframeWindowsDiskEncryptionEnabled(ctx context.Context) bool {
 	return fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || openframeSharedMode(ctx)
@@ -52,11 +57,11 @@ func (ds *Datastore) OpenframeSetHostsDiskEncryption(ctx context.Context, hostID
 		if len(hosts) == 0 {
 			continue
 		}
-		write := ds.openframeLiftDiskEncryption
+		write := openframeLiftDiskEncryption
 		if required {
-			write = ds.openframeRequireDiskEncryption
+			write = openframeRequireDiskEncryption
 		}
-		if err := write(ctx, hosts); err != nil {
+		if err := write(ctx, ds.writer(ctx), hosts); err != nil {
 			return 0, err
 		}
 		applied += uint(len(hosts))
@@ -69,13 +74,13 @@ type openframeDiskEncryptionHost struct {
 	TeamID *uint `db:"team_id"`
 }
 
-func (ds *Datastore) openframeRequireDiskEncryption(ctx context.Context, hosts []openframeDiskEncryptionHost) error {
+func openframeRequireDiskEncryption(ctx context.Context, q sqlx.ExecerContext, hosts []openframeDiskEncryptionHost) error {
 	args := make([]any, 0, len(hosts)*2)
 	for _, host := range hosts {
 		args = append(args, host.ID, host.TeamID)
 	}
 	values := strings.TrimSuffix(strings.Repeat(`(?, ?, 1),`, len(hosts)), ",")
-	_, err := ds.writer(ctx).ExecContext(ctx, `
+	_, err := q.ExecContext(ctx, `
 		INSERT INTO openframe_host_disk_encryption (host_id, team_id, required) VALUES `+values+`
 		ON DUPLICATE KEY UPDATE
 			client_error = IF(team_id <=> VALUES(team_id), client_error, ''),
@@ -85,7 +90,7 @@ func (ds *Datastore) openframeRequireDiskEncryption(ctx context.Context, hosts [
 	return ctxerr.Wrap(ctx, err, "require the hosts to encrypt")
 }
 
-func (ds *Datastore) openframeLiftDiskEncryption(ctx context.Context, hosts []openframeDiskEncryptionHost) error {
+func openframeLiftDiskEncryption(ctx context.Context, q sqlx.ExecerContext, hosts []openframeDiskEncryptionHost) error {
 	ids := make([]uint, 0, len(hosts))
 	for _, host := range hosts {
 		ids = append(ids, host.ID)
@@ -94,8 +99,138 @@ func (ds *Datastore) openframeLiftDiskEncryption(ctx context.Context, hosts []op
 	if err != nil {
 		return ctxerr.Wrap(ctx, err, "build the lifted disk encryption requirement")
 	}
-	_, err = ds.writer(ctx).ExecContext(ctx, stmt, args...)
+	_, err = q.ExecContext(ctx, stmt, args...)
 	return ctxerr.Wrap(ctx, err, "lift the disk encryption requirement")
+}
+
+// OpenframeReplaceHostsDiskEncryption makes hostIDs the full set of the tenant's Windows hosts required to encrypt: it
+// requires the ones that are not yet and lifts every other host the tenant required, and leaves the rows of hosts that
+// stay as they are. Hosts of another tenant and of other platforms are dropped. A generation older than the last one
+// accepted is refused, and the last positive one again changes nothing. With maxLift, a call that would lift more hosts
+// changes nothing.
+func (ds *Datastore) OpenframeReplaceHostsDiskEncryption(ctx context.Context, hostIDs []uint, generation int64, maxLift *uint) (fleet.OpenframeDiskEncryptionReplaced, error) {
+	teamID, pinned := fleet.OpenframeTeamID(ctx)
+	if openframeSharedMode(ctx) && !pinned {
+		return fleet.OpenframeDiskEncryptionReplaced{}, ctxerr.New(ctx, "disk encryption requirement without a tenant in shared mode")
+	}
+	var replaced fleet.OpenframeDiskEncryptionReplaced
+	err := ds.withRetryTxx(ctx, func(tx sqlx.ExtContext) error {
+		current, err := lockOpenframeDiskEncryptionGeneration(ctx, tx, teamID)
+		if err != nil {
+			return err
+		}
+		if generation < current {
+			return &fleet.ConflictError{Message: staleOpenframeDiskEncryptionGeneration}
+		}
+		previous, err := lockOpenframeRequiredHosts(ctx, tx, teamID, pinned)
+		if err != nil {
+			return err
+		}
+		if generation > 0 && generation == current {
+			replaced = fleet.OpenframeDiskEncryptionReplaced{Hosts: uint(len(previous))}
+			return nil
+		}
+		hosts, err := openframeWindowsHostsOfTenant(ctx, tx, hostIDs, teamID, pinned)
+		if err != nil {
+			return err
+		}
+		wanted := make(map[uint]struct{}, len(hosts))
+		var added []openframeDiskEncryptionHost
+		for _, host := range hosts {
+			wanted[host.ID] = struct{}{}
+			if _, ok := previous[host.ID]; !ok {
+				added = append(added, host)
+			}
+		}
+		var lifted []openframeDiskEncryptionHost
+		for _, host := range previous {
+			if _, ok := wanted[host.ID]; !ok {
+				lifted = append(lifted, host)
+			}
+		}
+		if maxLift != nil && uint(len(lifted)) > *maxLift {
+			return fleet.NewInvalidArgumentError("max_lift",
+				fmt.Sprintf("the call would lift %d hosts, more than %d", len(lifted), *maxLift))
+		}
+		slices.SortFunc(lifted, func(a, b openframeDiskEncryptionHost) int { return cmp.Compare(a.ID, b.ID) })
+		for batch := range slices.Chunk(added, openframeDiskEncryptionBatchSize) {
+			if err := openframeRequireDiskEncryption(ctx, tx, batch); err != nil {
+				return err
+			}
+		}
+		for batch := range slices.Chunk(lifted, openframeDiskEncryptionBatchSize) {
+			if err := openframeLiftDiskEncryption(ctx, tx, batch); err != nil {
+				return err
+			}
+		}
+		if generation > current {
+			if _, err := tx.ExecContext(ctx, `UPDATE openframe_team_disk_encryption SET generation = ? WHERE team_id = ?`,
+				generation, teamID); err != nil {
+				return ctxerr.Wrap(ctx, err, "advance the disk encryption generation")
+			}
+		}
+		replaced = fleet.OpenframeDiskEncryptionReplaced{Hosts: uint(len(hosts)), Added: uint(len(added)), Lifted: uint(len(lifted))}
+		return nil
+	})
+	return replaced, err
+}
+
+// lockOpenframeDiskEncryptionGeneration returns the tenant's last accepted generation and holds it until the end of the
+// transaction, so that replacements of one tenant run one after another. Team 0 stands for a request without a pin.
+func lockOpenframeDiskEncryptionGeneration(ctx context.Context, tx sqlx.ExtContext, teamID uint) (int64, error) {
+	if _, err := tx.ExecContext(ctx, `INSERT IGNORE INTO openframe_team_disk_encryption (team_id) VALUES (?)`, teamID); err != nil {
+		return 0, ctxerr.Wrap(ctx, err, "add the tenant's disk encryption generation")
+	}
+	var generation int64
+	err := sqlx.GetContext(ctx, tx, &generation,
+		`SELECT generation FROM openframe_team_disk_encryption WHERE team_id = ? FOR UPDATE`, teamID)
+	return generation, ctxerr.Wrap(ctx, err, "lock the tenant's disk encryption generation")
+}
+
+// lockOpenframeRequiredHosts returns the hosts the tenant requires to encrypt now, every tenant's without a pin.
+func lockOpenframeRequiredHosts(ctx context.Context, tx sqlx.ExtContext, teamID uint, pinned bool) (map[uint]openframeDiskEncryptionHost, error) {
+	stmt := `SELECT host_id AS id, team_id FROM openframe_host_disk_encryption
+		WHERE required = 1 ORDER BY host_id FOR UPDATE`
+	var args []any
+	if pinned {
+		stmt = `SELECT host_id AS id, team_id FROM openframe_host_disk_encryption
+			WHERE required = 1 AND team_id = ? ORDER BY host_id FOR UPDATE`
+		args = append(args, teamID)
+	}
+	var hosts []openframeDiskEncryptionHost
+	if err := sqlx.SelectContext(ctx, tx, &hosts, stmt, args...); err != nil {
+		return nil, ctxerr.Wrap(ctx, err, "lock the hosts required to encrypt")
+	}
+	required := make(map[uint]openframeDiskEncryptionHost, len(hosts))
+	for _, host := range hosts {
+		required[host.ID] = host
+	}
+	return required, nil
+}
+
+// openframeWindowsHostsOfTenant returns the Windows hosts among hostIDs that belong to the tenant, sorted by id.
+func openframeWindowsHostsOfTenant(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint, teamID uint, pinned bool) ([]openframeDiskEncryptionHost, error) {
+	selectHosts := `SELECT id, team_id FROM hosts WHERE id IN (?) AND platform = 'windows' ORDER BY id`
+	if pinned {
+		selectHosts = `SELECT id, team_id FROM hosts WHERE id IN (?) AND platform = 'windows' AND team_id = ? ORDER BY id`
+	}
+	var hosts []openframeDiskEncryptionHost
+	for batch := range slices.Chunk(slices.Compact(slices.Sorted(slices.Values(hostIDs))), openframeDiskEncryptionBatchSize) {
+		args := []any{batch}
+		if pinned {
+			args = append(args, teamID)
+		}
+		stmt, args, err := sqlx.In(selectHosts, args...)
+		if err != nil {
+			return nil, ctxerr.Wrap(ctx, err, "build the Windows hosts query")
+		}
+		var found []openframeDiskEncryptionHost
+		if err := sqlx.SelectContext(ctx, tx, &found, stmt, args...); err != nil {
+			return nil, ctxerr.Wrap(ctx, err, "select the Windows hosts")
+		}
+		hosts = append(hosts, found...)
+	}
+	return hosts, nil
 }
 
 // OpenframeHostDiskEncryption returns what OpenFrame asked of the host in the tenant it is in now.

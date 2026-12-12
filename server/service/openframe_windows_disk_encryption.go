@@ -37,17 +37,62 @@ func openframeSetHostsDiskEncryption(ctx context.Context, request any, svc fleet
 }
 
 func (svc *Service) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error) {
+	if err := svc.authorizeOpenframeDiskEncryption(ctx); err != nil {
+		return 0, err
+	}
+	return svc.ds.OpenframeSetHostsDiskEncryption(ctx, hostIDs, required)
+}
+
+type openframeReplaceHostsDiskEncryptionRequest struct {
+	HostIDs    []uint `json:"host_ids"`
+	Generation int64  `json:"generation"`
+	MaxLift    *uint  `json:"max_lift"`
+}
+
+type openframeReplaceHostsDiskEncryptionResponse struct {
+	fleet.OpenframeDiskEncryptionReplaced
+	Err error `json:"error,omitempty"`
+}
+
+func (r openframeReplaceHostsDiskEncryptionResponse) Error() error { return r.Err }
+
+func openframeReplaceHostsDiskEncryptionEndpoint(ctx context.Context, request any, svc fleet.Service) (fleet.Errorer, error) {
+	req := request.(*openframeReplaceHostsDiskEncryptionRequest)
+	replaced, err := svc.OpenframeReplaceHostsDiskEncryption(ctx, req.HostIDs, req.Generation, req.MaxLift)
+	return openframeReplaceHostsDiskEncryptionResponse{OpenframeDiskEncryptionReplaced: replaced, Err: err}, nil
+}
+
+// OpenframeReplaceHostsDiskEncryption makes hostIDs the full set of the tenant's Windows hosts required to encrypt. A
+// missing host_ids is refused, so that a request without them never lifts every host; an empty list lifts them all.
+func (svc *Service) OpenframeReplaceHostsDiskEncryption(ctx context.Context, hostIDs []uint, generation int64, maxLift *uint) (fleet.OpenframeDiskEncryptionReplaced, error) {
+	if err := svc.authorizeOpenframeDiskEncryption(ctx); err != nil {
+		return fleet.OpenframeDiskEncryptionReplaced{}, err
+	}
+	invalid := &fleet.InvalidArgumentError{}
+	if hostIDs == nil {
+		invalid.Append("host_ids", "is required; an empty list lifts every host")
+	}
+	if generation < 0 {
+		invalid.Append("generation", "must be nonnegative")
+	}
+	if invalid.HasErrors() {
+		return fleet.OpenframeDiskEncryptionReplaced{}, invalid
+	}
+	return svc.ds.OpenframeReplaceHostsDiskEncryption(ctx, hostIDs, generation, maxLift)
+}
+
+func (svc *Service) authorizeOpenframeDiskEncryption(ctx context.Context) error {
 	payload := fleet.MDMAppleSettingsPayload{}
 	if teamID, ok := fleet.OpenframeTeamID(ctx); ok {
 		payload.TeamID = &teamID
 	}
 	if err := svc.authz.Authorize(ctx, payload, fleet.ActionWrite); err != nil {
-		return 0, ctxerr.Wrap(ctx, err)
+		return ctxerr.Wrap(ctx, err)
 	}
 	if !fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) {
-		return 0, &fleet.BadRequestError{Message: "openframe mode is not enabled"}
+		return &fleet.BadRequestError{Message: "openframe mode is not enabled"}
 	}
-	return svc.ds.OpenframeSetHostsDiskEncryption(ctx, hostIDs, required)
+	return nil
 }
 
 // openframeDiskEncryptionConfigured replaces the team's setting with the host's own requirement for a Windows host in

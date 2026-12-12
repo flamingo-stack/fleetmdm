@@ -871,6 +871,7 @@ func attachFleetAPIRoutes(r *mux.Router, svc fleet.Service, config config.FleetC
 	// >>> OPENFRAME(windows-disk-encryption): the Windows hosts required to encrypt — openframe/docs/windows-disk-encryption.md
 	ue.POST("/api/_version_/fleet/disk_encryption/hosts", openframeRequireHostsDiskEncryptionEndpoint, openframeHostsDiskEncryptionRequest{})
 	ue.DELETE("/api/_version_/fleet/disk_encryption/hosts", openframeLiftHostsDiskEncryptionEndpoint, openframeHostsDiskEncryptionRequest{})
+	ue.WithRequestBodySizeLimit(fleet.MaxMDMCommandSize).PUT("/api/_version_/fleet/disk_encryption/hosts", openframeReplaceHostsDiskEncryptionEndpoint, openframeReplaceHostsDiskEncryptionRequest{})
 	// <<< OPENFRAME(windows-disk-encryption)
 
 	// the following set of mdm endpoints must always be accessible (even
