@@ -12,7 +12,8 @@ import (
 )
 
 // KeyProtectorID returns the ID of the volume's recovery password protector whose password is recoveryKey, "" when the
-// volume has none. The BitLocker recovery screen shows the first 8 characters of it.
+// volume has none. A protector whose password can't be read is skipped; its error comes back only when no protector
+// matched. The BitLocker recovery screen shows the first 8 characters of the ID.
 func (w *COMWorker) KeyProtectorID(targetVolume, recoveryKey string) (string, error) {
 	r := w.exec(func() (any, error) { return keyProtectorIDOnCOMThread(targetVolume, recoveryKey) })
 	id, _ := r.val.(string)
@@ -30,16 +31,18 @@ func keyProtectorIDOnCOMThread(targetVolume, recoveryKey string) (string, error)
 	if err != nil {
 		return "", fmt.Errorf("listing recovery key protectors: %w", err)
 	}
+	var unreadable error
 	for _, protectorID := range protectorIDs {
 		password, err := vol.numericalPassword(protectorID)
 		if err != nil {
-			return "", err
+			unreadable = fmt.Errorf("reading recovery key protector %s: %w", protectorID, err)
+			continue
 		}
 		if password == recoveryKey {
 			return protectorID, nil
 		}
 	}
-	return "", nil
+	return "", unreadable
 }
 
 // numericalPassword returns the recovery password of the protector.
