@@ -40,7 +40,8 @@ func (svc *Service) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs
 	if err := svc.authorizeOpenframeDiskEncryption(ctx); err != nil {
 		return 0, err
 	}
-	return svc.ds.OpenframeSetHostsDiskEncryption(ctx, hostIDs, required)
+	applied, err := svc.ds.OpenframeSetHostsDiskEncryption(ctx, hostIDs, required)
+	return applied, ctxerr.Wrap(ctx, err, "set the Windows hosts required to encrypt")
 }
 
 type openframeReplaceHostsDiskEncryptionRequest struct {
@@ -76,9 +77,10 @@ func (svc *Service) OpenframeReplaceHostsDiskEncryption(ctx context.Context, hos
 		invalid.Append("generation", "must be nonnegative")
 	}
 	if invalid.HasErrors() {
-		return fleet.OpenframeDiskEncryptionReplaced{}, invalid
+		return fleet.OpenframeDiskEncryptionReplaced{}, ctxerr.Wrap(ctx, invalid)
 	}
-	return svc.ds.OpenframeReplaceHostsDiskEncryption(ctx, hostIDs, generation, maxLift)
+	replaced, err := svc.ds.OpenframeReplaceHostsDiskEncryption(ctx, hostIDs, generation, maxLift)
+	return replaced, ctxerr.Wrap(ctx, err, "replace the Windows hosts required to encrypt")
 }
 
 func (svc *Service) authorizeOpenframeDiskEncryption(ctx context.Context) error {
