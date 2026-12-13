@@ -555,9 +555,10 @@ spec:
           periodSeconds: {{ .Values.fleet.probes.startup.periodSeconds }}
           failureThreshold: {{ .Values.fleet.probes.startup.failureThreshold }}
           timeoutSeconds: {{ .Values.fleet.probes.startup.timeoutSeconds }}
+        # /healthz waits on the MySQL pool; a restart never fixes a slow database
         livenessProbe:
           httpGet:
-            path: /healthz
+            path: /version
             port: {{ .Values.fleet.listenPort }}
             {{- if .Values.fleet.tls.enabled }}
             scheme: HTTPS

@@ -221,9 +221,13 @@ intra-wave kind ordering.
 
 ## Probes
 
-All three probes keep upstream's endpoint, `/healthz`, which checks MySQL and Redis
-(`healthCheckers` in [cmd/fleet/serve.go](../../cmd/fleet/serve.go)). What the fork adds
-is timings, which upstream leaves unset, and a retry on the first Redis dial.
+Startup and readiness keep upstream's endpoint, `/healthz`, which checks MySQL and Redis
+(`healthCheckers` in [cmd/fleet/serve.go](../../cmd/fleet/serve.go)). Liveness uses
+`/version`, which touches neither: `/healthz` runs `SELECT @@read_only` through the same
+connection pool as agent requests, so under database load it times out and liveness
+restarts a process that cannot fix the database, dropping every in-flight agent upload.
+A stuck database still takes the pod out of the Service through readiness. What the fork
+also adds is timings, which upstream leaves unset, and a retry on the first Redis dial.
 
 | Probe | Budget | `fleet.probes.*` |
 |-------|--------|------------------|
