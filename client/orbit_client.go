@@ -916,6 +916,9 @@ func (oc *OrbitClient) SetOrUpdateDiskEncryptionKey(diskEncryptionStatus fleet.O
 	if err := oc.authenticatedRequest(verb, path, &fleet.OrbitPostDiskEncryptionKeyRequest{
 		EncryptionKey: diskEncryptionStatus.EncryptionKey,
 		ClientError:   diskEncryptionStatus.ClientError,
+		// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID of the key — openframe/docs/windows-disk-encryption.md
+		KeyProtectorID: diskEncryptionStatus.KeyProtectorID,
+		// <<< OPENFRAME(windows-disk-encryption)
 	}, &resp); err != nil {
 		return err
 	}

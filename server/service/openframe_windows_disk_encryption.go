@@ -4,6 +4,8 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 
 	"github.com/fleetdm/fleet/v4/server/contexts/ctxerr"
 	"github.com/fleetdm/fleet/v4/server/contexts/license"
@@ -89,11 +91,55 @@ func (svc *Service) openframeAcceptsKeyOutsideMDM(ctx context.Context, host *fle
 	return svc.openframeAcceptsDiskEncryptionKey(ctx, host)
 }
 
-func (svc *Service) openframeRecordDiskEncryptionResult(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error {
+// SetOrUpdateDiskEncryptionKey stores the key fleetd sent, as upstream.
+func (svc *Service) SetOrUpdateDiskEncryptionKey(ctx context.Context, encryptionKey, clientError string) error {
+	return svc.setOrUpdateDiskEncryptionKey(ctx, encryptionKey, clientError, "")
+}
+
+// OpenframeSetOrUpdateDiskEncryptionKey stores the key fleetd sent with its BitLocker Key ID. An ID that is not a key
+// protector ID is dropped, never the key: the key is what opens the drive.
+func (svc *Service) OpenframeSetOrUpdateDiskEncryptionKey(ctx context.Context, encryptionKey, clientError, keyProtectorID string) error {
+	return svc.setOrUpdateDiskEncryptionKey(ctx, encryptionKey, clientError, keyProtectorID)
+}
+
+// openframeRecordDiskEncryptionResult records fleetd's result for a Windows host in OpenFrame mode. encryptedKey is the
+// key as stored, empty when none was; the Key ID is kept with the SHA-256 of it.
+func (svc *Service) openframeRecordDiskEncryptionResult(ctx context.Context, host *fleet.Host, clientError, encryptedKey, keyProtectorID string) error {
 	if !fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || host.FleetPlatform() != "windows" {
 		return nil
 	}
-	return svc.ds.OpenframeRecordDiskEncryptionResult(ctx, host, clientError, keyStored)
+	keyStored := encryptedKey != ""
+	var keyID fleet.OpenframeDiskEncryptionKeyID
+	if keyStored {
+		keyID = fleet.OpenframeDiskEncryptionKeyID{
+			ProtectorID:        fleet.OpenframeKeyProtectorID(keyProtectorID),
+			EncryptedKeySHA256: openframeSHA256(encryptedKey),
+		}
+		if keyID.ProtectorID == "" && keyProtectorID != "" {
+			svc.logger.WarnContext(ctx, "dropping a BitLocker Key ID that is not a key protector ID", "host_id", host.ID)
+		}
+	}
+	return svc.ds.OpenframeRecordDiskEncryptionResult(ctx, host, clientError, keyStored, keyID)
+}
+
+// openframeAddKeyProtectorID adds to a Windows host's current key the BitLocker Key ID fleetd sent with it. The key is
+// read out without the ID when the ID can't be read: it is what opens the drive.
+func (svc *Service) openframeAddKeyProtectorID(ctx context.Context, host *fleet.Host, key *fleet.HostDiskEncryptionKey) {
+	if !fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || host.FleetPlatform() != "windows" {
+		return
+	}
+	id, err := svc.ds.OpenframeDiskEncryptionKeyProtectorID(ctx, host, openframeSHA256(key.Base64Encrypted))
+	if err != nil {
+		svc.logger.WarnContext(ctx, "the BitLocker Key ID of the host's key can't be read, returning the key without it",
+			"host_id", host.ID, "err", err)
+		return
+	}
+	key.KeyProtectorID = id
+}
+
+func openframeSHA256(value string) string {
+	sum := sha256.Sum256([]byte(value))
+	return hex.EncodeToString(sum[:])
 }
 
 func openframeShowsBitLockerStatus(ctx context.Context) bool {

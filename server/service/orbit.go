@@ -1360,13 +1360,18 @@ func putOrbitDeviceMappingEndpoint(ctx context.Context, request interface{}, svc
 
 func postOrbitDiskEncryptionKeyEndpoint(ctx context.Context, request interface{}, svc fleet.Service) (fleet.Errorer, error) {
 	req := request.(*fleet.OrbitPostDiskEncryptionKeyRequest)
-	if err := svc.SetOrUpdateDiskEncryptionKey(ctx, string(req.EncryptionKey), req.ClientError); err != nil {
+	// >>> OPENFRAME(windows-disk-encryption): the key with its BitLocker Key ID — openframe/docs/windows-disk-encryption.md
+	err := svc.OpenframeSetOrUpdateDiskEncryptionKey(ctx, string(req.EncryptionKey), req.ClientError, req.KeyProtectorID)
+	// <<< OPENFRAME(windows-disk-encryption)
+	if err != nil {
 		return fleet.OrbitPostDiskEncryptionKeyResponse{Err: err}, nil
 	}
 	return fleet.OrbitPostDiskEncryptionKeyResponse{}, nil
 }
 
-func (svc *Service) SetOrUpdateDiskEncryptionKey(ctx context.Context, encryptionKey, clientError string) error {
+// >>> OPENFRAME(windows-disk-encryption): SetOrUpdateDiskEncryptionKey and OpenframeSetOrUpdateDiskEncryptionKey call it — openframe/docs/windows-disk-encryption.md
+func (svc *Service) setOrUpdateDiskEncryptionKey(ctx context.Context, encryptionKey, clientError, keyProtectorID string) error {
+	// <<< OPENFRAME(windows-disk-encryption)
 	// this is not a user-authenticated endpoint
 	svc.authz.SkipAuthorization(ctx)
 
@@ -1435,7 +1440,7 @@ func (svc *Service) SetOrUpdateDiskEncryptionKey(ctx context.Context, encryption
 		return ctxerr.Wrap(ctx, err, "set or update disk encryption key")
 	}
 	// >>> OPENFRAME(windows-disk-encryption): the result without the key, for CDC — openframe/docs/windows-disk-encryption.md
-	if err := svc.openframeRecordDiskEncryptionResult(ctx, host, clientError, encryptedEncryptionKey != ""); err != nil {
+	if err := svc.openframeRecordDiskEncryptionResult(ctx, host, clientError, encryptedEncryptionKey, keyProtectorID); err != nil {
 		return err
 	}
 	// <<< OPENFRAME(windows-disk-encryption)

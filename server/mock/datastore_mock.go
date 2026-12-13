@@ -872,15 +872,17 @@ type OpenframeSetHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uin
 
 type OpenframeHostDiskEncryptionFunc func(ctx context.Context, host *fleet.Host) (fleet.OpenframeDiskEncryption, error)
 
-type OpenframeRecordDiskEncryptionResultFunc func(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error
+type OpenframeRecordDiskEncryptionResultFunc func(ctx context.Context, host *fleet.Host, clientError string, keyStored bool, keyID fleet.OpenframeDiskEncryptionKeyID) error
+
+type OpenframeDiskEncryptionKeyProtectorIDFunc func(ctx context.Context, host *fleet.Host, encryptedKeySHA256 string) (string, error)
 
 type OpenframeQueueWindowsUnlockFunc func(ctx context.Context, hostID uint, script string) (bool, error)
 
 type OpenframeHostMDMActionRefsFunc func(ctx context.Context, hostID uint) (fleet.OpenframeHostMDMActionRefs, error)
 
-type OpenframeReplaceWindowsRecoveryKeyFunc func(ctx context.Context, hostID uint) error
-
 type OpenframeLockWindowsHostViaScriptFunc func(ctx context.Context, request *fleet.HostScriptRequestPayload, expected fleet.OpenframeHostMDMActionRefs) error
+
+type OpenframeReplaceWindowsRecoveryKeyFunc func(ctx context.Context, hostID uint) error
 
 type OpenframeRefuseSharedHardwareUUIDFunc func(ctx context.Context, hostID uint, hardwareUUID string) error
 
@@ -3452,17 +3454,20 @@ type DataStore struct {
 	OpenframeRecordDiskEncryptionResultFunc        OpenframeRecordDiskEncryptionResultFunc
 	OpenframeRecordDiskEncryptionResultFuncInvoked bool
 
+	OpenframeDiskEncryptionKeyProtectorIDFunc        OpenframeDiskEncryptionKeyProtectorIDFunc
+	OpenframeDiskEncryptionKeyProtectorIDFuncInvoked bool
+
 	OpenframeQueueWindowsUnlockFunc        OpenframeQueueWindowsUnlockFunc
 	OpenframeQueueWindowsUnlockFuncInvoked bool
 
 	OpenframeHostMDMActionRefsFunc        OpenframeHostMDMActionRefsFunc
 	OpenframeHostMDMActionRefsFuncInvoked bool
 
-	OpenframeReplaceWindowsRecoveryKeyFunc        OpenframeReplaceWindowsRecoveryKeyFunc
-	OpenframeReplaceWindowsRecoveryKeyFuncInvoked bool
-
 	OpenframeLockWindowsHostViaScriptFunc        OpenframeLockWindowsHostViaScriptFunc
 	OpenframeLockWindowsHostViaScriptFuncInvoked bool
+
+	OpenframeReplaceWindowsRecoveryKeyFunc        OpenframeReplaceWindowsRecoveryKeyFunc
+	OpenframeReplaceWindowsRecoveryKeyFuncInvoked bool
 
 	OpenframeRefuseSharedHardwareUUIDFunc        OpenframeRefuseSharedHardwareUUIDFunc
 	OpenframeRefuseSharedHardwareUUIDFuncInvoked bool
@@ -8376,11 +8381,18 @@ func (s *DataStore) OpenframeHostDiskEncryption(ctx context.Context, host *fleet
 	return s.OpenframeHostDiskEncryptionFunc(ctx, host)
 }
 
-func (s *DataStore) OpenframeRecordDiskEncryptionResult(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error {
+func (s *DataStore) OpenframeRecordDiskEncryptionResult(ctx context.Context, host *fleet.Host, clientError string, keyStored bool, keyID fleet.OpenframeDiskEncryptionKeyID) error {
 	s.mu.Lock()
 	s.OpenframeRecordDiskEncryptionResultFuncInvoked = true
 	s.mu.Unlock()
-	return s.OpenframeRecordDiskEncryptionResultFunc(ctx, host, clientError, keyStored)
+	return s.OpenframeRecordDiskEncryptionResultFunc(ctx, host, clientError, keyStored, keyID)
+}
+
+func (s *DataStore) OpenframeDiskEncryptionKeyProtectorID(ctx context.Context, host *fleet.Host, encryptedKeySHA256 string) (string, error) {
+	s.mu.Lock()
+	s.OpenframeDiskEncryptionKeyProtectorIDFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeDiskEncryptionKeyProtectorIDFunc(ctx, host, encryptedKeySHA256)
 }
 
 func (s *DataStore) OpenframeQueueWindowsUnlock(ctx context.Context, hostID uint, script string) (bool, error) {
@@ -8397,18 +8409,18 @@ func (s *DataStore) OpenframeHostMDMActionRefs(ctx context.Context, hostID uint)
 	return s.OpenframeHostMDMActionRefsFunc(ctx, hostID)
 }
 
-func (s *DataStore) OpenframeReplaceWindowsRecoveryKey(ctx context.Context, hostID uint) error {
-	s.mu.Lock()
-	s.OpenframeReplaceWindowsRecoveryKeyFuncInvoked = true
-	s.mu.Unlock()
-	return s.OpenframeReplaceWindowsRecoveryKeyFunc(ctx, hostID)
-}
-
 func (s *DataStore) OpenframeLockWindowsHostViaScript(ctx context.Context, request *fleet.HostScriptRequestPayload, expected fleet.OpenframeHostMDMActionRefs) error {
 	s.mu.Lock()
 	s.OpenframeLockWindowsHostViaScriptFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeLockWindowsHostViaScriptFunc(ctx, request, expected)
+}
+
+func (s *DataStore) OpenframeReplaceWindowsRecoveryKey(ctx context.Context, hostID uint) error {
+	s.mu.Lock()
+	s.OpenframeReplaceWindowsRecoveryKeyFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeReplaceWindowsRecoveryKeyFunc(ctx, hostID)
 }
 
 func (s *DataStore) OpenframeRefuseSharedHardwareUUID(ctx context.Context, hostID uint, hardwareUUID string) error {
