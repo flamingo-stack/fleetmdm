@@ -87,5 +87,6 @@ another one.
 
 - `server/service/openframe_windows_disk_encryption_test.go`, `server/service/openframe_windows_disk_encryption_key_id_test.go`
 - `server/datastore/mysql/openframe_windows_disk_encryption_test.go` (`MYSQL_TEST=1`)
+- `server/datastore/mysql/migrations_openframe_test.go` `TestMigrateOpenframeDiskEncryptionKeyProtectorID` (`MYSQL_TEST=1`)
 - `server/fleet/openframe_windows_disk_encryption_test.go`
 - `orbit/pkg/update/openframe_bitlocker_key_id_test.go`

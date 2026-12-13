@@ -85,3 +85,11 @@ func TestOpenframeBitLockerKeySentWithItsKeyID(t *testing.T) {
 		require.Equal(t, "no TPM found", sent[0].ClientError)
 	})
 }
+
+func TestOpenframeBitLockerMiddlewareLooksUpTheKeyID(t *testing.T) {
+	receiver := ApplyWindowsMDMBitlockerFetcherMiddleware(time.Hour, &mockDiskEncryptionKeySetter{}, &bitlocker.COMWorker{})
+
+	bitlockerReceiver, ok := receiver.(*windowsMDMBitlockerConfigReceiver)
+	require.True(t, ok)
+	require.NotNil(t, bitlockerReceiver.execKeyProtectorIDFn)
+}

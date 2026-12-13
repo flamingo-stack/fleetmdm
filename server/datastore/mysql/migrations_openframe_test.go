@@ -14,9 +14,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
+	openframemigrations "github.com/fleetdm/fleet/v4/server/datastore/mysql/migrations/openframe"
 	"github.com/fleetdm/fleet/v4/server/fleet"
 	"github.com/fleetdm/fleet/v4/server/test"
 	"github.com/jmoiron/sqlx"
@@ -499,4 +501,45 @@ func TestMigrateOpenframeWindowsEnrollmentsTeamID(t *testing.T) {
 	require.False(t, teamID.Valid, "a row from before the migration keeps no tenant")
 
 	require.NoError(t, ds.MigrateOpenframe(ctx))
+}
+
+func TestMigrateOpenframeDiskEncryptionKeyProtectorID(t *testing.T) {
+	ds := CreateMySQLDS(t)
+	ctx := t.Context()
+	db := ds.writer(ctx)
+
+	columnType := func(column string) string {
+		var columnType string
+		err := db.GetContext(ctx, &columnType,
+			"SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE table_schema = DATABASE() AND table_name = 'openframe_host_disk_encryption' AND column_name = ?",
+			column)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ""
+		}
+		require.NoError(t, err)
+		return columnType
+	}
+
+	_, err := db.ExecContext(ctx, "ALTER TABLE openframe_host_disk_encryption DROP COLUMN encrypted_key_sha256, DROP COLUMN key_protector_id")
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx,
+		"INSERT INTO openframe_host_disk_encryption (host_id, team_id, required, key_stored_at) VALUES (1, NULL, 1, NOW(6))")
+	require.NoError(t, err)
+
+	require.NoError(t, ds.MigrateOpenframe(ctx))
+	require.Equal(t, "varchar(38)", columnType("key_protector_id"))
+	require.Equal(t, "char(64)", columnType("encrypted_key_sha256"))
+
+	var keyProtectorID, encryptedKeySHA256 string
+	require.NoError(t, db.QueryRowxContext(ctx,
+		"SELECT key_protector_id, encrypted_key_sha256 FROM openframe_host_disk_encryption WHERE host_id = 1").
+		Scan(&keyProtectorID, &encryptedKeySHA256))
+	require.Empty(t, keyProtectorID, "a key stored before the migration has no Key ID")
+	require.Empty(t, encryptedKeySHA256)
+
+	tx, err := db.BeginTxx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback() //nolint:errcheck
+	require.NoError(t, openframemigrations.Up_20261213000001(tx.Tx), "a second run finds both columns and changes nothing")
+	require.NoError(t, openframemigrations.Down_20261213000001(tx.Tx))
 }
