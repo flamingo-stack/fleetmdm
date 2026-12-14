@@ -38,6 +38,7 @@ func TestAllOpenframeMigrationsRegistered(t *testing.T) {
 		20261201000001, // AddHostDiskEncryptionTable
 		20261202000001, // AddWindowsProfileAssignments
 		20261203000001, // AddWindowsProfileAssignmentGeneration
+		20261212000001, // AddDiskEncryptionGeneration
 	}
 
 	var got []int64
@@ -130,4 +131,57 @@ func TestColumnExists(t *testing.T) {
 		_, err := columnExists(tx, "teams", "openframe_tenant_uuid")
 		require.Error(t, err)
 	})
+}
+
+func TestUp_20261212000001(t *testing.T) {
+	for _, indexed := range []bool{false, true} {
+		t.Run(map[bool]string{false: "adds the table and the index", true: "keeps an existing index"}[indexed], func(t *testing.T) {
+			tx, mock := newMockTx(t)
+			mock.ExpectExec("CREATE TABLE IF NOT EXISTS openframe_team_disk_encryption").
+				WillReturnResult(sqlmock.NewResult(0, 0))
+			count := 0
+			if indexed {
+				count = 1
+			}
+			mock.ExpectQuery("information_schema.STATISTICS").
+				WithArgs("openframe_host_disk_encryption", "idx_openframe_host_disk_encryption_team_required").
+				WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(count))
+			if !indexed {
+				mock.ExpectExec("CREATE INDEX idx_openframe_host_disk_encryption_team_required").
+					WillReturnResult(sqlmock.NewResult(0, 0))
+			}
+
+			require.NoError(t, Up_20261212000001(tx))
+			require.NoError(t, mock.ExpectationsWereMet())
+		})
+	}
+
+	t.Run("a failed table creation stops the migration", func(t *testing.T) {
+		tx, mock := newMockTx(t)
+		mock.ExpectExec("CREATE TABLE IF NOT EXISTS openframe_team_disk_encryption").
+			WillReturnError(errors.New("boom"))
+
+		require.ErrorContains(t, Up_20261212000001(tx), "creating openframe_team_disk_encryption")
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+
+	t.Run("a failed index creation stops the migration", func(t *testing.T) {
+		tx, mock := newMockTx(t)
+		mock.ExpectExec("CREATE TABLE IF NOT EXISTS openframe_team_disk_encryption").
+			WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectQuery("information_schema.STATISTICS").
+			WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+		mock.ExpectExec("CREATE INDEX idx_openframe_host_disk_encryption_team_required").
+			WillReturnError(errors.New("boom"))
+
+		require.ErrorContains(t, Up_20261212000001(tx), "indexing openframe_host_disk_encryption by team")
+		require.NoError(t, mock.ExpectationsWereMet())
+	})
+}
+
+func TestDown_20261212000001(t *testing.T) {
+	tx, mock := newMockTx(t)
+
+	require.NoError(t, Down_20261212000001(tx))
+	require.NoError(t, mock.ExpectationsWereMet())
 }

@@ -1259,6 +1259,8 @@ type Service interface {
 	// OpenframeSetHostsDiskEncryption requires the Windows hosts to encrypt, or lifts that, and returns how many hosts it
 	// applied to.
 	OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error)
+	// OpenframeReplaceHostsDiskEncryption makes hostIDs the full set of the tenant's Windows hosts required to encrypt.
+	OpenframeReplaceHostsDiskEncryption(ctx context.Context, hostIDs []uint, generation int64, maxLift *uint) (OpenframeDiskEncryptionReplaced, error)
 	// <<< OPENFRAME(windows-disk-encryption)
 
 	// >>> OPENFRAME(windows-lock): BitLocker hard lock of Windows hosts — openframe/docs/windows-lock.md

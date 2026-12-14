@@ -14,6 +14,16 @@ type OpenframeDiskEncryption struct {
 	KeyReplaced bool `db:"key_replaced"`
 }
 
+// OpenframeDiskEncryptionReplaced is what replacing the full set of a tenant's Windows hosts required to encrypt did.
+type OpenframeDiskEncryptionReplaced struct {
+	// Hosts is how many of the tenant's Windows hosts are required to encrypt after the call.
+	Hosts uint `json:"hosts"`
+	// Added is how many of them were not required before.
+	Added uint `json:"added"`
+	// Lifted is how many hosts are no longer required.
+	Lifted uint `json:"lifted"`
+}
+
 // OpenframeWindowsDiskEncryptionEnabled reports whether the BitLocker requirement of a Windows host is its own instead
 // of its team's. Shared mode counts as OpenFrame mode: the two are separate settings.
 func OpenframeWindowsDiskEncryptionEnabled(ctx context.Context) bool {

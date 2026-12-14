@@ -5,7 +5,6 @@ package profiles
 import (
 	"bytes"
 	"errors"
-	"io"
 	"strings"
 	"testing"
 
@@ -17,17 +16,20 @@ import (
 
 func TestGetFleetdConfig(t *testing.T) {
 	testErr := errors.New("test error")
+	// >>> OPENFRAME(macos-profiles-test): the plist decoder no longer returns io.EOF for output that is not a plist — openframe/docs/upstream-sync-conflict-resolution.md
 	cases := []struct {
-		cmdOut  *string
-		cmdErr  error
-		wantOut *fleet.MDMAppleFleetdConfig
-		wantErr error
+		cmdOut      *string
+		cmdErr      error
+		wantOut     *fleet.MDMAppleFleetdConfig
+		wantErr     error
+		wantErrText string
 	}{
-		{nil, testErr, nil, testErr},
-		{ptr.String("invalid-xml"), nil, nil, io.EOF},
-		{&emptyOutput, nil, &fleet.MDMAppleFleetdConfig{}, nil},
-		{&withFleetdConfig, nil, &fleet.MDMAppleFleetdConfig{EnrollSecret: "ENROLL_SECRET", FleetURL: "https://test.example.com"}, nil},
+		{nil, testErr, nil, testErr, ""},
+		{ptr.String("invalid-xml"), nil, nil, nil, "get profile: plist:"},
+		{&emptyOutput, nil, &fleet.MDMAppleFleetdConfig{}, nil, ""},
+		{&withFleetdConfig, nil, &fleet.MDMAppleFleetdConfig{EnrollSecret: "ENROLL_SECRET", FleetURL: "https://test.example.com"}, nil, ""},
 	}
+	// <<< OPENFRAME(macos-profiles-test)
 
 	origExecProfileCmd := execProfileCmd
 	t.Cleanup(func() { execProfileCmd = origExecProfileCmd })
@@ -43,7 +45,13 @@ func TestGetFleetdConfig(t *testing.T) {
 		}
 
 		out, err := GetFleetdConfig()
-		require.ErrorIs(t, err, c.wantErr)
+		// >>> OPENFRAME(macos-profiles-test): check the plist error by its text — openframe/docs/upstream-sync-conflict-resolution.md
+		if c.wantErrText != "" {
+			require.ErrorContains(t, err, c.wantErrText)
+		} else {
+			require.ErrorIs(t, err, c.wantErr)
+		}
+		// <<< OPENFRAME(macos-profiles-test)
 		require.Equal(t, c.wantOut, out)
 	}
 }
