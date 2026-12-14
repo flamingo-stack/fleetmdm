@@ -11,6 +11,21 @@ and Linux keep the team's setting, except the archived keys (below).
 - `POST /api/_version_/fleet/disk_encryption/hosts` with `{"host_ids": [1, 2]}` requires the hosts to encrypt;
   `DELETE` on the same path with the same body lifts that. Both answer `{"hosts": <n>}`, the number of hosts they
   applied to, and can be repeated. Permission is the one for upstream's `POST /disk_encryption`, on the pinned team.
+- `PUT` on the same path with `{"host_ids": [1, 2], "generation": 7, "max_lift": 10}` makes the list the full set of
+  the tenant's Windows hosts required to encrypt: it requires the ones that are not yet and lifts every other host the
+  tenant required, in one transaction. Hosts that stay required keep their row as it is. It answers
+  `{"hosts": <n>, "added": <n>, "lifted": <n>}`: the hosts required after the call, how many of them were not before,
+  and how many were lifted. Without a pin it covers every host, of any team. The body may be up to 2 MiB.
+  - `host_ids` is required: a request without it is refused (422), so that a broken body never lifts every host.
+    `[]` lifts them all.
+  - `generation` is a nonnegative 64-bit integer, kept per tenant in `openframe_team_disk_encryption`
+    (`migrations/openframe/20261212000001_AddDiskEncryptionGeneration.go`; team 0 for a request without a pin) in the
+    same transaction. One lower than the last accepted is refused (409) and changes nothing; the last positive one
+    again changes nothing and answers the current count, so a retry after a timeout is safe. An omitted or zero
+    generation applies until the tenant has a positive one. Replacements of one tenant run one after another.
+  - `max_lift`, when set, refuses (422) a call that would lift more hosts than that and changes nothing, the generation
+    included. Adding hosts is not limited.
+  - `POST` and `DELETE` don't read or move the generation: a caller of `PUT` uses `PUT` only.
 - Hosts of another tenant, hosts that don't exist and hosts that don't run Windows are dropped. In shared mode a
   call without a tenant is refused.
 - `openframe_host_disk_encryption` (`migrations/openframe/20261201000001_AddHostDiskEncryptionTable.go`) keeps a row

@@ -1,4 +1,4 @@
-// OPENFRAME(windows-disk-encryption): the BitLocker Key ID of the stored key — openframe/docs/windows-disk-encryption.md
+// OPENFRAME(windows-disk-encryption)
 package fleet
 
 import (
@@ -20,4 +20,12 @@ func TestOpenframeKeyProtectorID(t *testing.T) {
 	} {
 		require.Equal(t, want, OpenframeKeyProtectorID(sent), sent)
 	}
+}
+
+func TestOpenframeWindowsDiskEncryptionEnabled(t *testing.T) {
+	if IsOpenframeMode() || IsOpenframeSharedMode() {
+		t.Skip("OpenFrame mode is on for the whole process")
+	}
+	require.False(t, OpenframeWindowsDiskEncryptionEnabled(t.Context()))
+	require.True(t, OpenframeWindowsDiskEncryptionEnabled(NewOpenframeModeContext(t.Context())))
 }

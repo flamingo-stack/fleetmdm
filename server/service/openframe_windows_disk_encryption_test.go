@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -73,6 +75,92 @@ func TestOpenframeDiskEncryptionEndpoints(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, openframeHostsDiskEncryptionResponse{Hosts: 1}, resp)
 	require.Equal(t, []bool{true, false}, calls)
+}
+
+func TestOpenframeReplaceHostsDiskEncryption(t *testing.T) {
+	ds := new(mock.Store)
+	svc, ctx := newTestService(t, ds, nil, nil)
+	as := func(role string) context.Context {
+		return viewer.NewContext(ctx, viewer.Viewer{User: &fleet.User{ID: 1, GlobalRole: &role}})
+	}
+	maxLift := new(uint(3))
+	ds.OpenframeReplaceHostsDiskEncryptionFunc = func(_ context.Context, hostIDs []uint, generation int64, gotMaxLift *uint) (fleet.OpenframeDiskEncryptionReplaced, error) {
+		require.Equal(t, maxLift, gotMaxLift)
+		return fleet.OpenframeDiskEncryptionReplaced{Hosts: uint(len(hostIDs)), Lifted: 1}, nil
+	}
+
+	_, err := svc.OpenframeReplaceHostsDiskEncryption(as(fleet.RoleAdmin), []uint{1}, 1, maxLift)
+	var badRequest *fleet.BadRequestError
+	require.ErrorAs(t, err, &badRequest)
+	_, err = svc.OpenframeReplaceHostsDiskEncryption(fleet.NewOpenframeModeContext(as(fleet.RoleObserver)), []uint{1}, 1, maxLift)
+	var forbidden *authz.Forbidden
+	require.ErrorAs(t, err, &forbidden)
+
+	admin := fleet.NewOpenframeModeContext(as(fleet.RoleAdmin))
+	_, err = svc.OpenframeReplaceHostsDiskEncryption(admin, nil, -1, maxLift)
+	var invalid *fleet.InvalidArgumentError
+	require.ErrorAs(t, err, &invalid)
+	require.Len(t, invalid.Errors, 2, "a missing host_ids and a negative generation are both reported")
+	require.False(t, ds.OpenframeReplaceHostsDiskEncryptionFuncInvoked)
+
+	replaced, err := svc.OpenframeReplaceHostsDiskEncryption(admin, []uint{}, 0, maxLift)
+	require.NoError(t, err, "an empty list lifts every host")
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Lifted: 1}, replaced)
+
+	teamAdmin := func(teamID uint) context.Context {
+		user := &fleet.User{ID: 1, Teams: []fleet.UserTeam{{Team: fleet.Team{ID: 7}, Role: fleet.RoleAdmin}}}
+		return fleet.NewOpenframeTeamContext(fleet.NewOpenframeModeContext(viewer.NewContext(ctx, viewer.Viewer{User: user})), teamID)
+	}
+	replaced, err = svc.OpenframeReplaceHostsDiskEncryption(teamAdmin(7), []uint{1, 2}, 4, maxLift)
+	require.NoError(t, err)
+	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 2, Lifted: 1}, replaced)
+	_, err = svc.OpenframeReplaceHostsDiskEncryption(teamAdmin(8), []uint{1, 2}, 4, maxLift)
+	require.ErrorAs(t, err, &forbidden)
+}
+
+func TestOpenframeReplaceHostsDiskEncryptionEndpoint(t *testing.T) {
+	ds := new(mock.Store)
+	svc, ctx := newTestService(t, ds, nil, nil)
+	ctx = fleet.NewOpenframeModeContext(test.UserContext(ctx, test.UserAdmin))
+	ds.OpenframeReplaceHostsDiskEncryptionFunc = func(_ context.Context, hostIDs []uint, generation int64, maxLift *uint) (fleet.OpenframeDiskEncryptionReplaced, error) {
+		require.Equal(t, []uint{5, 6}, hostIDs)
+		require.EqualValues(t, 9, generation)
+		require.Nil(t, maxLift)
+		return fleet.OpenframeDiskEncryptionReplaced{Hosts: 2, Added: 1, Lifted: 3}, nil
+	}
+
+	resp, err := openframeReplaceHostsDiskEncryptionEndpoint(ctx, &openframeReplaceHostsDiskEncryptionRequest{HostIDs: []uint{5, 6}, Generation: 9}, svc)
+	require.NoError(t, err)
+	require.Equal(t, openframeReplaceHostsDiskEncryptionResponse{
+		OpenframeDiskEncryptionReplaced: fleet.OpenframeDiskEncryptionReplaced{Hosts: 2, Added: 1, Lifted: 3},
+	}, resp)
+
+	ds.OpenframeReplaceHostsDiskEncryptionFunc = func(context.Context, []uint, int64, *uint) (fleet.OpenframeDiskEncryptionReplaced, error) {
+		return fleet.OpenframeDiskEncryptionReplaced{}, &fleet.ConflictError{Message: "stale"}
+	}
+	resp, err = openframeReplaceHostsDiskEncryptionEndpoint(ctx, &openframeReplaceHostsDiskEncryptionRequest{HostIDs: []uint{5, 6}, Generation: 9}, svc)
+	require.NoError(t, err)
+	var conflict *fleet.ConflictError
+	require.ErrorAs(t, resp.Error(), &conflict)
+}
+
+func TestOpenframeReplaceHostsDiskEncryptionDecode(t *testing.T) {
+	decoder := makeDecoder(openframeReplaceHostsDiskEncryptionRequest{}, fleet.MaxMDMCommandSize)
+	decode := func(body string) *openframeReplaceHostsDiskEncryptionRequest {
+		decoded, err := decoder(t.Context(), httptest.NewRequest(http.MethodPut, "/target", strings.NewReader(body)))
+		require.NoError(t, err)
+		return decoded.(*openframeReplaceHostsDiskEncryptionRequest)
+	}
+
+	req := decode(`{"generation": 2}`)
+	require.Nil(t, req.HostIDs, "missing host_ids stays nil, so that the service refuses it")
+	require.Nil(t, req.MaxLift)
+
+	req = decode(`{"host_ids": [], "generation": 2, "max_lift": 0}`)
+	require.NotNil(t, req.HostIDs)
+	require.Empty(t, req.HostIDs)
+	require.EqualValues(t, 2, req.Generation)
+	require.Equal(t, new(uint(0)), req.MaxLift)
 }
 
 func TestOpenframeDiskEncryptionNotification(t *testing.T) {
