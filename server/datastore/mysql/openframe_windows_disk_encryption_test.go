@@ -132,6 +132,22 @@ func TestOpenframeDiskEncryptionFollowsNoHostToAnotherTenant(t *testing.T) {
 	f.requireAsked(t, h, true, true)
 }
 
+func TestOpenframeDiskEncryptionLiftKeepsAnotherTenantsRow(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	h := f.host(t, "de-a", "uuid-de-a", f.teamA.ID)
+	ctxA, ctxB := openframeDiskEncryptionCtx(t.Context(), f.teamA.ID), openframeDiskEncryptionCtx(t.Context(), f.teamB.ID)
+	_, err := f.ds.OpenframeSetHostsDiskEncryption(ctxA, []uint{h.ID}, true)
+	require.NoError(t, err)
+	f.exec(t, `UPDATE hosts SET team_id = ? WHERE id = ?`, f.teamB.ID, h.ID)
+
+	_, err = f.ds.OpenframeSetHostsDiskEncryption(ctxB, []uint{h.ID}, false)
+	require.NoError(t, err)
+
+	row := f.diskEncryptionRow(t, h)
+	require.Equal(t, &f.teamA.ID, row.TeamID)
+	require.True(t, row.Required, "a lift in another tenant leaves the row as it is")
+}
+
 func TestOpenframeDiskEncryptionLiftedOnTeamChange(t *testing.T) {
 	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
 	moved, stays := f.host(t, "de-a", "uuid-de-a", f.teamA.ID), f.host(t, "de-b", "uuid-de-b", f.teamA.ID)

@@ -90,17 +90,35 @@ func openframeRequireDiskEncryption(ctx context.Context, q sqlx.ExecerContext, h
 	return ctxerr.Wrap(ctx, err, "require the hosts to encrypt")
 }
 
+type openframeDiskEncryptionTeam struct {
+	id   uint
+	none bool
+}
+
 func openframeLiftDiskEncryption(ctx context.Context, q sqlx.ExecerContext, hosts []openframeDiskEncryptionHost) error {
-	ids := make([]uint, 0, len(hosts))
+	idsByTeam := make(map[openframeDiskEncryptionTeam][]uint)
 	for _, host := range hosts {
-		ids = append(ids, host.ID)
+		team := openframeDiskEncryptionTeam{none: host.TeamID == nil}
+		if host.TeamID != nil {
+			team.id = *host.TeamID
+		}
+		idsByTeam[team] = append(idsByTeam[team], host.ID)
 	}
-	stmt, args, err := sqlx.In(`UPDATE openframe_host_disk_encryption SET required = 0 WHERE host_id IN (?)`, ids)
-	if err != nil {
-		return ctxerr.Wrap(ctx, err, "build the lifted disk encryption requirement")
+	for team, ids := range idsByTeam {
+		var teamID *uint
+		if !team.none {
+			teamID = &team.id
+		}
+		stmt, args, err := sqlx.In(
+			`UPDATE openframe_host_disk_encryption SET required = 0 WHERE host_id IN (?) AND team_id <=> ?`, ids, teamID)
+		if err != nil {
+			return ctxerr.Wrap(ctx, err, "build the lifted disk encryption requirement")
+		}
+		if _, err := q.ExecContext(ctx, stmt, args...); err != nil {
+			return ctxerr.Wrap(ctx, err, "lift the disk encryption requirement")
+		}
 	}
-	_, err = q.ExecContext(ctx, stmt, args...)
-	return ctxerr.Wrap(ctx, err, "lift the disk encryption requirement")
+	return nil
 }
 
 // OpenframeReplaceHostsDiskEncryption makes hostIDs the full set of the tenant's Windows hosts required to encrypt: it
