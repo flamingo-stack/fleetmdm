@@ -197,6 +197,7 @@ and the heaviest standing rebase cost.
 | Agent skip setup experience | `orbit/cmd/orbit/orbit.go`, `orbit/pkg/setup_experience/setup_experience.go`, `orbit/cmd/orbit/setup_experience_openframe_test.go`, `orbit/pkg/setup_experience/setup_experience_openframe_test.go` |
 | Agent host-info diagnostics | `orbit/cmd/orbit/orbit.go`, `orbit/cmd/orbit/host_info_openframe.go`, `orbit/cmd/orbit/host_info_openframe_test.go` |
 | Agent verifies server TLS | `orbit/cmd/orbit/orbit.go`, `orbit/cmd/orbit/tls_openframe.go`, `orbit/cmd/orbit/tls_openframe_{windows,darwin,stub}.go`, `orbit/cmd/orbit/openframe_certs.pem`, `orbit/pkg/packaging/certs.pem` (refreshed by `openframe/scripts/update-ca-bundle.sh`, checked by `openframe/scripts/check-ca-bundle.sh` and `.github/workflows/ca-bundle.yml`); tests: `orbit/cmd/orbit/tls_openframe_test.go`, `orbit/cmd/orbit/tls_openframe_darwin_test.go` — see [agent-verify-server-tls.md](agent-verify-server-tls.md) |
+| macOS profiles test | `orbit/pkg/profiles/profiles_darwin_test.go`: the invalid output case expects the plist decoder's error instead of `io.EOF` |
 | Build / meta | `go.mod`, `go.sum`, `.gitignore`, `README.md`, `.github/pull_request_template.md`, `server/archtest/*` |
 
 ### Helm chart (~9 files)
