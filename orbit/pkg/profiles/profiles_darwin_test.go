@@ -16,7 +16,7 @@ import (
 
 func TestGetFleetdConfig(t *testing.T) {
 	testErr := errors.New("test error")
-	// >>> OPENFRAME(macos-profiles-test): the plist decoder no longer returns io.EOF for output that is not a plist
+	// >>> OPENFRAME(macos-profiles-test): the plist decoder no longer returns io.EOF for output that is not a plist — openframe/docs/upstream-sync-conflict-resolution.md
 	cases := []struct {
 		cmdOut      *string
 		cmdErr      error
@@ -45,7 +45,7 @@ func TestGetFleetdConfig(t *testing.T) {
 		}
 
 		out, err := GetFleetdConfig()
-		// >>> OPENFRAME(macos-profiles-test)
+		// >>> OPENFRAME(macos-profiles-test): check the plist error by its text — openframe/docs/upstream-sync-conflict-resolution.md
 		if c.wantErrText != "" {
 			require.ErrorContains(t, err, c.wantErrText)
 		} else {
