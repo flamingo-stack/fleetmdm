@@ -66,10 +66,28 @@ func TestOpenframeBitLockerKeySentWithItsKeyID(t *testing.T) {
 		}
 	})
 
-	t.Run("the key goes without an ID that can't be read", func(t *testing.T) {
+	t.Run("a read that fails once is tried again", func(t *testing.T) {
+		r := newReceiver(bitlocker.ConversionStatusFullyDecrypted)
+		failures := 1
+		r.execKeyProtectorIDFn = func(volume, key string) (string, error) {
+			lookedUp = append(lookedUp, key)
+			if failures > 0 {
+				failures--
+				return "", errors.New("WMI error")
+			}
+			return keyID, nil
+		}
+		require.NoError(t, r.Run(enforce))
+		require.Equal(t, []string{"new-key", "new-key"}, lookedUp)
+		require.Len(t, sent, 1)
+		require.Equal(t, keyID, sent[0].KeyProtectorID)
+	})
+
+	t.Run("the key goes without an ID that can't be read twice", func(t *testing.T) {
 		r := newReceiver(bitlocker.ConversionStatusFullyDecrypted)
 		keyIDErr = errors.New("WMI error")
 		require.NoError(t, r.Run(enforce))
+		require.Equal(t, []string{"new-key", "new-key"}, lookedUp)
 		require.Len(t, sent, 1)
 		require.Equal(t, "new-key", string(sent[0].EncryptionKey))
 		require.Empty(t, sent[0].KeyProtectorID)

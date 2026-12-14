@@ -500,7 +500,7 @@ type execRotateRecoveryKeyFunc func(volumeID string) (string, error)
 // execKeyProtectorIDFunc returns the ID of the volume's recovery password protector whose password is recoveryKey.
 type execKeyProtectorIDFunc func(volumeID, recoveryKey string) (string, error)
 
-// openframeBitLockerVolume is the volume attemptBitlockerEncryption encrypts.
+// openframeBitLockerVolume is the volume attemptBitlockerEncryption encrypts and whose recovery key's ID is sent.
 const openframeBitLockerVolume = "C:"
 
 // <<< OPENFRAME(windows-disk-encryption)
@@ -586,7 +586,9 @@ func (w *windowsMDMBitlockerConfigReceiver) attemptBitlockerEncryption() {
 		return
 	}
 
-	const targetVolume = "C:"
+	// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID sent with the key — openframe/docs/windows-disk-encryption.md
+	const targetVolume = openframeBitLockerVolume
+	// <<< OPENFRAME(windows-disk-encryption)
 	encryptionStatus, err := w.getEncryptionStatusForVolume(targetVolume)
 	if err != nil {
 		log.Debug().Err(err).Msgf("unable to get encryption status for target volume %s, continuing anyway", targetVolume)
@@ -748,13 +750,17 @@ func (w *windowsMDMBitlockerConfigReceiver) updateFleetServer(key string, err er
 
 // >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID sent with the key — openframe/docs/windows-disk-encryption.md
 
-// keyProtectorID returns the BitLocker Key ID of the recovery key, "" when it can't be read: the key is sent without it,
-// never held back.
+// keyProtectorID returns the BitLocker Key ID of the recovery key, "" when it can't be read twice in a row: the key is
+// sent without it, never held back.
 func (w *windowsMDMBitlockerConfigReceiver) keyProtectorID(key string) string {
 	if key == "" || w.execKeyProtectorIDFn == nil {
 		return ""
 	}
 	id, err := w.execKeyProtectorIDFn(openframeBitLockerVolume, key)
+	if err != nil {
+		log.Debug().Err(err).Msg("reading the BitLocker Key ID of the recovery key, trying once more")
+		id, err = w.execKeyProtectorIDFn(openframeBitLockerVolume, key)
+	}
 	if err != nil {
 		log.Error().Err(err).Msg("reading the BitLocker Key ID of the recovery key, sending the key without it")
 		return ""

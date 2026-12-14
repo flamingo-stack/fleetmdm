@@ -52,9 +52,10 @@ decrypted with the pair of the host's tenant.
 The BitLocker recovery screen shows the first 8 characters of the Key ID of the recovery key it asks for, so that the
 person at the PC and the technician who reads the key out can tell they have the same key.
 
-- **fleetd** looks the ID up after it adds a recovery key or before it sends one again: the ID of the recovery password
-  protector of `C:` whose password is the key. It sends it as `key_protector_id` with the key. When the ID can't be read,
-  the key goes without it.
+- **fleetd** keeps the ID of the recovery password protector it adds, by the SHA-256 of its password, and sends it as
+  `key_protector_id` with the key, also when it sends the key again. For a key it did not just add, it looks the ID up
+  among the recovery password protectors of `C:` by their passwords. A lookup that fails is tried once more; when the ID
+  still can't be read, the key goes without it.
 - **The key** (`OpenframeSetOrUpdateDiskEncryptionKey`): a Windows host's ID is kept in `openframe_host_disk_encryption`
   (`key_protector_id`, upper case in braces) with `encrypted_key_sha256`, the SHA-256 of the key as stored. An ID that is
   not a key protector ID is dropped, never the key. A key without an ID, from an older fleetd, empties both. An error

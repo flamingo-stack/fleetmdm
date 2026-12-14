@@ -12,9 +12,13 @@ import (
 )
 
 // KeyProtectorID returns the ID of the volume's recovery password protector whose password is recoveryKey, "" when the
-// volume has none. A protector whose password can't be read is skipped; its error comes back only when no protector
-// matched. The BitLocker recovery screen shows the first 8 characters of the ID.
+// volume has none. The protector fleetd added last answers without WMI; any other is found by reading the passwords of
+// the volume's recovery password protectors, where one that can't be read is skipped and its error comes back only when
+// no protector matched. The BitLocker recovery screen shows the first 8 characters of the ID.
 func (w *COMWorker) KeyProtectorID(targetVolume, recoveryKey string) (string, error) {
+	if id, ok := createdKeyProtectorID(recoveryKey); ok {
+		return id, nil
+	}
 	r := w.exec(func() (any, error) { return keyProtectorIDOnCOMThread(targetVolume, recoveryKey) })
 	id, _ := r.val.(string)
 	return id, r.err
@@ -56,7 +60,11 @@ func (v *Volume) numericalPassword(protectorID string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("GetKeyProtectorNumericalPassword(%s): %w", v.letter, err)
 	}
-	if val, ok := resultRaw.Value().(int32); val != 0 || !ok {
+	val, ok := resultRaw.Value().(int32)
+	if !ok {
+		return "", fmt.Errorf("GetKeyProtectorNumericalPassword(%s): unexpected return type %T", v.letter, resultRaw.Value())
+	}
+	if val != 0 {
 		return "", fmt.Errorf("GetKeyProtectorNumericalPassword(%s): %w", v.letter, encryptErrHandler(val))
 	}
 	return password.ToString(), nil
