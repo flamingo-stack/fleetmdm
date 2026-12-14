@@ -1657,6 +1657,9 @@ type HostDiskEncryptionKey struct {
 	UpdatedAt           time.Time `json:"updated_at" db:"updated_at"`
 	DecryptedValue      string    `json:"key" db:"-"`
 	ClientError         string    `json:"-" db:"client_error"`
+	// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID of a Windows key — openframe/docs/windows-disk-encryption.md
+	KeyProtectorID string `json:"key_protector_id,omitempty" db:"-"`
+	// <<< OPENFRAME(windows-disk-encryption)
 }
 
 type HostArchivedDiskEncryptionKey struct {

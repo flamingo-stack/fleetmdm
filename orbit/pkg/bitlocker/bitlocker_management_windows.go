@@ -184,6 +184,10 @@ func (v *Volume) protectWithNumericalPassword() (string, error) {
 		return "", fmt.Errorf("GetKeyProtectorNumericalPassword(%s): %w", v.letter, encryptErrHandler(val))
 	}
 
+	// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID of a recovery key — openframe/docs/windows-disk-encryption.md
+	rememberCreatedKeyProtector(recoveryKey.ToString(), volumeKeyProtectorID.ToString())
+	// <<< OPENFRAME(windows-disk-encryption)
+
 	return recoveryKey.ToString(), nil
 }
 

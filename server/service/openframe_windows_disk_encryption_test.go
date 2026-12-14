@@ -262,7 +262,7 @@ func TestOpenframeDiskEncryptionKeyAccepted(t *testing.T) {
 		require.Equal(t, "no TPM found", clientError)
 		return false, nil
 	}
-	ds.OpenframeRecordDiskEncryptionResultFunc = func(_ context.Context, h *fleet.Host, clientError string, keyStored bool) error {
+	ds.OpenframeRecordDiskEncryptionResultFunc = func(_ context.Context, h *fleet.Host, clientError string, keyStored bool, _ fleet.OpenframeDiskEncryptionKeyID) error {
 		require.Equal(t, host.ID, h.ID)
 		require.Equal(t, "no TPM found", clientError)
 		require.False(t, keyStored)
@@ -310,7 +310,7 @@ func TestOpenframeDiskEncryptionKeyResult(t *testing.T) {
 		require.Empty(t, clientError)
 		return false, keyErr
 	}
-	ds.OpenframeRecordDiskEncryptionResultFunc = func(_ context.Context, _ *fleet.Host, clientError string, keyStored bool) error {
+	ds.OpenframeRecordDiskEncryptionResultFunc = func(_ context.Context, _ *fleet.Host, clientError string, keyStored bool, _ fleet.OpenframeDiskEncryptionKeyID) error {
 		require.Empty(t, clientError)
 		require.True(t, keyStored)
 		return recordErr
@@ -355,7 +355,7 @@ func TestOpenframeDiskEncryptionKeyOutsideMDM(t *testing.T) {
 		require.Equal(t, new(true), decryptable)
 		return false, nil
 	}
-	ds.OpenframeRecordDiskEncryptionResultFunc = func(_ context.Context, _ *fleet.Host, clientError string, keyStored bool) error {
+	ds.OpenframeRecordDiskEncryptionResultFunc = func(_ context.Context, _ *fleet.Host, clientError string, keyStored bool, _ fleet.OpenframeDiskEncryptionKeyID) error {
 		require.Empty(t, clientError)
 		require.True(t, keyStored)
 		return nil

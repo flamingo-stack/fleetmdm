@@ -209,6 +209,9 @@ type OrbitPostDiskEncryptionKeyRequest struct {
 	OrbitNodeKey  string `json:"orbit_node_key"`
 	EncryptionKey []byte `json:"encryption_key"`
 	ClientError   string `json:"client_error"`
+	// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID of the key — openframe/docs/windows-disk-encryption.md
+	KeyProtectorID string `json:"key_protector_id,omitempty"`
+	// <<< OPENFRAME(windows-disk-encryption)
 }
 
 func (r *OrbitPostDiskEncryptionKeyRequest) SetOrbitNodeKey(nodeKey string) {

@@ -3600,6 +3600,9 @@ func (svc *Service) getHostDiskEncryptionKey(ctx context.Context, host *fleet.Ho
 			svc.logger.InfoContext(ctx, "decrypted current host disk encryption key", "host_id", host.ID)
 			key.Decryptable = ptr.Bool(true)
 			key.DecryptedValue = decrypted
+			// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID of the current key — openframe/docs/windows-disk-encryption.md
+			svc.openframeAddKeyProtectorID(ctx, host, key)
+			// <<< OPENFRAME(windows-disk-encryption)
 
 			return key, nil // Return the decrypted key immediately if successful.
 		}

@@ -219,6 +219,9 @@ func (es *Extensions) FilterByHostPlatform(hostPlatform string, hostCPU string) 
 type OrbitHostDiskEncryptionKeyPayload struct {
 	EncryptionKey []byte `json:"encryption_key"`
 	ClientError   string `json:"client_error"`
+	// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID of the key — openframe/docs/windows-disk-encryption.md
+	KeyProtectorID string `json:"key_protector_id,omitempty"`
+	// <<< OPENFRAME(windows-disk-encryption)
 }
 
 // SetupExperienceInitResult is the payload returned when the orbit client manually initiates

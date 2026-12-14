@@ -62,6 +62,24 @@ stays readable after a re-enrollment, so NULL in `key_stored_at` does not mean t
 `GET /hosts/{id}/encryption_key` is upstream's. The host is fenced (`HostLite`), and in shared mode the key is
 decrypted with the pair of the host's tenant.
 
+## Key ID
+
+The BitLocker recovery screen shows the first 8 characters of the Key ID of the recovery key it asks for, so that the
+person at the PC and the technician who reads the key out can tell they have the same key.
+
+- **fleetd** keeps the ID of the recovery password protector it adds, by the SHA-256 of its password, and sends it as
+  `key_protector_id` with the key, also when it sends the key again. For a key it did not just add, it looks the ID up
+  among the recovery password protectors of `C:` by their passwords. A lookup that fails is tried once more; when the ID
+  still can't be read, the key goes without it.
+- **The key** (`OpenframeSetOrUpdateDiskEncryptionKey`): a Windows host's ID is kept in `openframe_host_disk_encryption`
+  (`key_protector_id`, upper case in braces) with `encrypted_key_sha256`, the SHA-256 of the key as stored. An ID that is
+  not a key protector ID is dropped, never the key. A key without an ID, from an older fleetd, empties both. An error
+  keeps them; they are cleared with `key_stored_at`.
+- **`GET /hosts/{id}/encryption_key`** returns `key_protector_id` with the host's current key when the SHA-256 matches:
+  never an ID of another key, and none with an archived key. The key is returned without it when the ID can't be read.
+
+Neither column is secret, so the row stays capturable by CDC.
+
 ## Archived keys
 
 Without an archived key of the host itself, upstream returns one by hardware serial. In OpenFrame mode, and for a
@@ -69,6 +87,9 @@ request pinned to a tenant, it does not, on any platform: the serial can be anot
 another one.
 
 ## Known limits
+
+- A key stored before fleetd sent Key IDs has none until fleetd sends a key again: the next rotation, or the next
+  encryption.
 
 - A host that was deleted and enrolls again is a new host: it is not required, and its archived key stays under the old
   host and is not found. Requiring the new host makes fleetd send a new key.
@@ -80,5 +101,8 @@ another one.
 
 ## Tests
 
-- `server/service/openframe_windows_disk_encryption_test.go`
+- `server/service/openframe_windows_disk_encryption_test.go`, `server/service/openframe_windows_disk_encryption_key_id_test.go`
 - `server/datastore/mysql/openframe_windows_disk_encryption_test.go` (`MYSQL_TEST=1`)
+- `server/datastore/mysql/migrations_openframe_test.go` `TestMigrateOpenframeDiskEncryptionKeyProtectorID` (`MYSQL_TEST=1`)
+- `server/fleet/openframe_windows_disk_encryption_test.go`
+- `orbit/pkg/update/openframe_bitlocker_key_id_test.go`

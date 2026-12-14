@@ -495,6 +495,16 @@ type execGetEncryptionStatusFunc func() (status []bitlocker.VolumeStatus, err er
 // It adds a new recovery key protector, removes old ones, and returns the new key.
 type execRotateRecoveryKeyFunc func(volumeID string) (string, error)
 
+// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID sent with the key — openframe/docs/windows-disk-encryption.md
+
+// execKeyProtectorIDFunc returns the ID of the volume's recovery password protector whose password is recoveryKey.
+type execKeyProtectorIDFunc func(volumeID, recoveryKey string) (string, error)
+
+// openframeBitLockerVolume is the volume attemptBitlockerEncryption encrypts and whose recovery key's ID is sent.
+const openframeBitLockerVolume = "C:"
+
+// <<< OPENFRAME(windows-disk-encryption)
+
 type windowsMDMBitlockerConfigReceiver struct {
 	// Frequency is the minimum amount of time that must pass between two
 	// executions of the windows MDM enrollment attempt.
@@ -522,6 +532,10 @@ type windowsMDMBitlockerConfigReceiver struct {
 
 	// execRotateRecoveryKeyFn rotates the recovery key on an already-encrypted volume.
 	execRotateRecoveryKeyFn execRotateRecoveryKeyFunc
+
+	// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID sent with the key — openframe/docs/windows-disk-encryption.md
+	execKeyProtectorIDFn execKeyProtectorIDFunc
+	// <<< OPENFRAME(windows-disk-encryption)
 }
 
 func ApplyWindowsMDMBitlockerFetcherMiddleware(
@@ -535,6 +549,9 @@ func ApplyWindowsMDMBitlockerFetcherMiddleware(
 		execEncryptVolumeFn:       comWorker.EncryptVolume,
 		execGetEncryptionStatusFn: comWorker.GetEncryptionStatus,
 		execRotateRecoveryKeyFn:   comWorker.RotateRecoveryKey,
+		// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID sent with the key — openframe/docs/windows-disk-encryption.md
+		execKeyProtectorIDFn: comWorker.KeyProtectorID,
+		// <<< OPENFRAME(windows-disk-encryption)
 	}
 }
 
@@ -569,7 +586,9 @@ func (w *windowsMDMBitlockerConfigReceiver) attemptBitlockerEncryption() {
 		return
 	}
 
-	const targetVolume = "C:"
+	// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID sent with the key — openframe/docs/windows-disk-encryption.md
+	const targetVolume = openframeBitLockerVolume
+	// <<< OPENFRAME(windows-disk-encryption)
 	encryptionStatus, err := w.getEncryptionStatusForVolume(targetVolume)
 	if err != nil {
 		log.Debug().Err(err).Msgf("unable to get encryption status for target volume %s, continuing anyway", targetVolume)
@@ -722,6 +741,31 @@ func (w *windowsMDMBitlockerConfigReceiver) updateFleetServer(key string, err er
 		EncryptionKey: []byte(key),
 		ClientError:   bitlockerError,
 	}
+	// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID sent with the key — openframe/docs/windows-disk-encryption.md
+	payload.KeyProtectorID = w.keyProtectorID(key)
+	// <<< OPENFRAME(windows-disk-encryption)
 
 	return w.EncryptionResult.SetOrUpdateDiskEncryptionKey(payload)
 }
+
+// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID sent with the key — openframe/docs/windows-disk-encryption.md
+
+// keyProtectorID returns the BitLocker Key ID of the recovery key, "" when it can't be read twice in a row: the key is
+// sent without it, never held back.
+func (w *windowsMDMBitlockerConfigReceiver) keyProtectorID(key string) string {
+	if key == "" || w.execKeyProtectorIDFn == nil {
+		return ""
+	}
+	id, err := w.execKeyProtectorIDFn(openframeBitLockerVolume, key)
+	if err != nil {
+		log.Debug().Err(err).Msg("reading the BitLocker Key ID of the recovery key, trying once more")
+		id, err = w.execKeyProtectorIDFn(openframeBitLockerVolume, key)
+	}
+	if err != nil {
+		log.Error().Err(err).Msg("reading the BitLocker Key ID of the recovery key, sending the key without it")
+		return ""
+	}
+	return id
+}
+
+// <<< OPENFRAME(windows-disk-encryption)

@@ -1229,6 +1229,13 @@ type Service interface {
 
 	// Set or update the disk encryption key for a host.
 	SetOrUpdateDiskEncryptionKey(ctx context.Context, encryptionKey, clientError string) error
+	// >>> OPENFRAME(windows-disk-encryption): the key with its BitLocker Key ID — openframe/docs/windows-disk-encryption.md
+
+	// OpenframeSetOrUpdateDiskEncryptionKey sets or updates the disk encryption key for a host, as
+	// SetOrUpdateDiskEncryptionKey does, and keeps the BitLocker Key ID fleetd sent with it. An invalid Key ID is
+	// dropped and the key is still stored.
+	OpenframeSetOrUpdateDiskEncryptionKey(ctx context.Context, encryptionKey, clientError, keyProtectorID string) error
+	// <<< OPENFRAME(windows-disk-encryption)
 
 	// GetMDMWindowsConfigProfile retrieves the specified configuration profile.
 	GetMDMWindowsConfigProfile(ctx context.Context, profileUUID string) (*MDMWindowsConfigProfile, error)

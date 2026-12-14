@@ -2361,6 +2361,8 @@ CREATE TABLE `openframe_host_disk_encryption` (
   `required` tinyint(1) NOT NULL,
   `client_error` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
   `key_stored_at` timestamp(6) NULL DEFAULT NULL,
+  `key_protector_id` varchar(38) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
+  `encrypted_key_sha256` char(64) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
   `updated_at` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
   PRIMARY KEY (`host_id`),
   KEY `idx_openframe_host_disk_encryption_team_required` (`team_id`,`required`)

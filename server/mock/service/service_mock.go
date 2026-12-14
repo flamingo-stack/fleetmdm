@@ -758,6 +758,8 @@ type ListMDMCommandsFunc func(ctx context.Context, opts *fleet.MDMCommandListOpt
 
 type SetOrUpdateDiskEncryptionKeyFunc func(ctx context.Context, encryptionKey string, clientError string) error
 
+type OpenframeSetOrUpdateDiskEncryptionKeyFunc func(ctx context.Context, encryptionKey string, clientError string, keyProtectorID string) error
+
 type GetMDMWindowsConfigProfileFunc func(ctx context.Context, profileUUID string) (*fleet.MDMWindowsConfigProfile, error)
 
 type DeleteMDMWindowsConfigProfileFunc func(ctx context.Context, profileUUID string) error
@@ -2087,6 +2089,9 @@ type Service struct {
 
 	SetOrUpdateDiskEncryptionKeyFunc        SetOrUpdateDiskEncryptionKeyFunc
 	SetOrUpdateDiskEncryptionKeyFuncInvoked bool
+
+	OpenframeSetOrUpdateDiskEncryptionKeyFunc        OpenframeSetOrUpdateDiskEncryptionKeyFunc
+	OpenframeSetOrUpdateDiskEncryptionKeyFuncInvoked bool
 
 	GetMDMWindowsConfigProfileFunc        GetMDMWindowsConfigProfileFunc
 	GetMDMWindowsConfigProfileFuncInvoked bool
@@ -5005,6 +5010,13 @@ func (s *Service) SetOrUpdateDiskEncryptionKey(ctx context.Context, encryptionKe
 	s.SetOrUpdateDiskEncryptionKeyFuncInvoked = true
 	s.mu.Unlock()
 	return s.SetOrUpdateDiskEncryptionKeyFunc(ctx, encryptionKey, clientError)
+}
+
+func (s *Service) OpenframeSetOrUpdateDiskEncryptionKey(ctx context.Context, encryptionKey string, clientError string, keyProtectorID string) error {
+	s.mu.Lock()
+	s.OpenframeSetOrUpdateDiskEncryptionKeyFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeSetOrUpdateDiskEncryptionKeyFunc(ctx, encryptionKey, clientError, keyProtectorID)
 }
 
 func (s *Service) GetMDMWindowsConfigProfile(ctx context.Context, profileUUID string) (*fleet.MDMWindowsConfigProfile, error) {

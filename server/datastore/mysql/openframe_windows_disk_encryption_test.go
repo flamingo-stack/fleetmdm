@@ -3,6 +3,8 @@ package mysql
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"testing"
 	"time"
 
@@ -155,8 +157,8 @@ func TestOpenframeDiskEncryptionLiftedOnTeamChange(t *testing.T) {
 	_, err := f.ds.OpenframeSetHostsDiskEncryption(ctxA, []uint{moved.ID, stays.ID}, true)
 	require.NoError(t, err)
 	for _, h := range []*fleet.Host{moved, stays} {
-		require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctxA, h, "", true))
-		require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctxA, h, "no TPM found", false))
+		require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctxA, h, "", true, fleet.OpenframeDiskEncryptionKeyID{}))
+		require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctxA, h, "no TPM found", false, fleet.OpenframeDiskEncryptionKeyID{}))
 	}
 	failed := f.diskEncryptionRow(t, moved)
 	moveTo := func(ctx context.Context, teamID uint, h *fleet.Host) {
@@ -288,7 +290,7 @@ func TestOpenframeDiskEncryptionResult(t *testing.T) {
 	h, other := f.host(t, "de-a", "uuid-de-a", f.teamA.ID), f.host(t, "de-b", "uuid-de-b", f.teamA.ID)
 	ctx := openframeDiskEncryptionCtx(t.Context(), f.teamA.ID)
 
-	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "no TPM found", true))
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "no TPM found", true, fleet.OpenframeDiskEncryptionKeyID{}))
 	require.Zero(t, f.count(t, `SELECT COUNT(*) FROM openframe_host_disk_encryption`), "a host never required gets no row")
 
 	_, err := f.ds.OpenframeSetHostsDiskEncryption(ctx, []uint{h.ID, other.ID}, true)
@@ -297,21 +299,21 @@ func TestOpenframeDiskEncryptionResult(t *testing.T) {
 	require.Empty(t, row.ClientError)
 	require.Nil(t, row.KeyStoredAt)
 
-	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "no TPM found", false))
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "no TPM found", false, fleet.OpenframeDiskEncryptionKeyID{}))
 	failed := f.diskEncryptionRow(t, h)
 	require.Equal(t, "no TPM found", failed.ClientError)
 	require.Nil(t, failed.KeyStoredAt)
 	require.Empty(t, f.diskEncryptionRow(t, other).ClientError)
 
-	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "no TPM found", false))
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "no TPM found", false, fleet.OpenframeDiskEncryptionKeyID{}))
 	require.Equal(t, failed, f.diskEncryptionRow(t, h), "a repeated error changes nothing")
 
-	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "", true))
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "", true, fleet.OpenframeDiskEncryptionKeyID{}))
 	stored := f.diskEncryptionRow(t, h)
 	require.Empty(t, stored.ClientError)
 	require.NotNil(t, stored.KeyStoredAt)
 
-	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "rotation failed", false))
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "rotation failed", false, fleet.OpenframeDiskEncryptionKeyID{}))
 	row = f.diskEncryptionRow(t, h)
 	require.Equal(t, "rotation failed", row.ClientError)
 	require.Equal(t, stored.KeyStoredAt, row.KeyStoredAt, "the archive still has the key")
@@ -325,7 +327,7 @@ func TestOpenframeDiskEncryptionResult(t *testing.T) {
 	require.Equal(t, stored.KeyStoredAt, row.KeyStoredAt)
 
 	h.TeamID = &f.teamB.ID
-	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "", true))
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "", true, fleet.OpenframeDiskEncryptionKeyID{}))
 	require.Equal(t, row, f.diskEncryptionRow(t, h), "the row is another tenant's")
 
 	f.exec(t, `UPDATE hosts SET team_id = ? WHERE id = ?`, f.teamB.ID, h.ID)
@@ -342,8 +344,8 @@ func TestOpenframeDiskEncryptionResultGoesWithTheKey(t *testing.T) {
 	ctx := openframeDiskEncryptionCtx(t.Context(), f.teamA.ID)
 	_, err := f.ds.OpenframeSetHostsDiskEncryption(ctx, []uint{h.ID, other.ID}, true)
 	require.NoError(t, err)
-	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, other, "", true))
-	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, other, "other", false))
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, other, "", true, fleet.OpenframeDiskEncryptionKeyID{}))
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, other, "other", false, fleet.OpenframeDiskEncryptionKeyID{}))
 	untouched := f.diskEncryptionRow(t, other)
 
 	for _, c := range []struct {
@@ -356,22 +358,70 @@ func TestOpenframeDiskEncryptionResultGoesWithTheKey(t *testing.T) {
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "", true))
-			require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "no TPM found", false))
+			require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "", true, fleet.OpenframeDiskEncryptionKeyID{}))
+			require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "no TPM found", false, fleet.OpenframeDiskEncryptionKeyID{}))
 			failed := f.diskEncryptionRow(t, h)
 			require.NotNil(t, failed.KeyStoredAt)
 
 			require.NoError(t, c.clear(t.Context()))
 			require.Equal(t, failed, f.diskEncryptionRow(t, h), "upstream outside OpenFrame mode")
 
+			keyID := fleet.OpenframeDiskEncryptionKeyID{ProtectorID: openframeTestProtectorID, EncryptedKeySHA256: openframeTestKeySHA256("cleared")}
+			require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "", true, keyID))
 			require.NoError(t, c.clear(ctx))
 			row := f.diskEncryptionRow(t, h)
 			require.Empty(t, row.ClientError)
 			require.Nil(t, row.KeyStoredAt)
+			id, err := f.ds.OpenframeDiskEncryptionKeyProtectorID(ctx, h, keyID.EncryptedKeySHA256)
+			require.NoError(t, err)
+			require.Empty(t, id, "the disk may be another one")
 			require.Equal(t, untouched, f.diskEncryptionRow(t, other))
 			f.requireAsked(t, h, true, true)
 		})
 	}
+}
+
+const openframeTestProtectorID = "{3F2A9C1D-7B44-4E1A-9D0C-2B8E61F05A77}"
+
+func openframeTestKeySHA256(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestOpenframeDiskEncryptionKeyProtectorID(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	h, other := f.host(t, "de-a", "uuid-de-a", f.teamA.ID), f.host(t, "de-b", "uuid-de-b", f.teamA.ID)
+	ctx := openframeDiskEncryptionCtx(t.Context(), f.teamA.ID)
+	first := fleet.OpenframeDiskEncryptionKeyID{ProtectorID: openframeTestProtectorID, EncryptedKeySHA256: openframeTestKeySHA256("first")}
+	requireID := func(t *testing.T, h *fleet.Host, keySHA256, want string) {
+		t.Helper()
+		id, err := f.ds.OpenframeDiskEncryptionKeyProtectorID(ctx, h, keySHA256)
+		require.NoError(t, err)
+		require.Equal(t, want, id)
+	}
+
+	requireID(t, h, first.EncryptedKeySHA256, "")
+	_, err := f.ds.OpenframeSetHostsDiskEncryption(ctx, []uint{h.ID, other.ID}, true)
+	require.NoError(t, err)
+	requireID(t, h, "", "")
+
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "", true, first))
+	requireID(t, h, first.EncryptedKeySHA256, openframeTestProtectorID)
+	requireID(t, h, openframeTestKeySHA256("another key"), "")
+	requireID(t, other, first.EncryptedKeySHA256, "")
+
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "rotation failed", false, fleet.OpenframeDiskEncryptionKeyID{}))
+	requireID(t, h, first.EncryptedKeySHA256, openframeTestProtectorID)
+
+	withoutID := fleet.OpenframeDiskEncryptionKeyID{EncryptedKeySHA256: openframeTestKeySHA256("from an older fleetd")}
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "", true, withoutID))
+	requireID(t, h, withoutID.EncryptedKeySHA256, "")
+	requireID(t, h, first.EncryptedKeySHA256, "")
+
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctx, h, "", true, first))
+	moved := *h
+	moved.TeamID = &f.teamB.ID
+	requireID(t, &moved, first.EncryptedKeySHA256, "")
 }
 
 func (f *openframeWindowsMDMFixture) diskEncryptionGeneration(t *testing.T, teamID uint) int64 {
@@ -401,7 +451,7 @@ func TestOpenframeDiskEncryptionReplaceTwoTenants(t *testing.T) {
 	f.requireAsked(t, b1, true, true)
 	require.Zero(t, f.count(t, `SELECT COUNT(*) FROM openframe_host_disk_encryption WHERE host_id = ?`, mac.ID))
 
-	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctxA, a2, "no TPM found", false))
+	require.NoError(t, f.ds.OpenframeRecordDiskEncryptionResult(ctxA, a2, "no TPM found", false, fleet.OpenframeDiskEncryptionKeyID{}))
 	replaced, err = f.ds.OpenframeReplaceHostsDiskEncryption(ctxA, []uint{a2.ID, a3.ID}, 2, nil)
 	require.NoError(t, err)
 	require.Equal(t, fleet.OpenframeDiskEncryptionReplaced{Hosts: 2, Added: 1, Lifted: 1}, replaced)

@@ -85,6 +85,8 @@ func openframeRequireDiskEncryption(ctx context.Context, q sqlx.ExecerContext, h
 		ON DUPLICATE KEY UPDATE
 			client_error = IF(team_id <=> VALUES(team_id), client_error, ''),
 			key_stored_at = IF(team_id <=> VALUES(team_id), key_stored_at, NULL),
+			key_protector_id = IF(team_id <=> VALUES(team_id), key_protector_id, ''),
+			encrypted_key_sha256 = IF(team_id <=> VALUES(team_id), encrypted_key_sha256, ''),
 			team_id = VALUES(team_id),
 			required = VALUES(required)`, args...)
 	return ctxerr.Wrap(ctx, err, "require the hosts to encrypt")
@@ -267,15 +269,34 @@ func (ds *Datastore) OpenframeHostDiskEncryption(ctx context.Context, host *flee
 }
 
 // OpenframeRecordDiskEncryptionResult records what fleetd reported for the host: its error, empty when there is none,
-// and that its key was stored. A repeated error changes nothing.
-func (ds *Datastore) OpenframeRecordDiskEncryptionResult(ctx context.Context, host *fleet.Host, clientError string, keyStored bool) error {
+// and that its key was stored, with the key's BitLocker Key ID. A repeated error changes nothing.
+func (ds *Datastore) OpenframeRecordDiskEncryptionResult(ctx context.Context, host *fleet.Host, clientError string, keyStored bool,
+	keyID fleet.OpenframeDiskEncryptionKeyID,
+) error {
 	return ds.withRetryTxx(ctx, func(tx sqlx.ExtContext) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE openframe_host_disk_encryption
-			SET client_error = ?, key_stored_at = IF(?, CURRENT_TIMESTAMP(6), key_stored_at)
-			WHERE host_id = ? AND team_id <=> ?`, clientError, keyStored, host.ID, host.TeamID)
+			SET client_error = ?, key_stored_at = IF(?, CURRENT_TIMESTAMP(6), key_stored_at),
+				key_protector_id = IF(?, ?, key_protector_id),
+				encrypted_key_sha256 = IF(?, ?, encrypted_key_sha256)
+			WHERE host_id = ? AND team_id <=> ?`, clientError, keyStored,
+			keyStored, keyID.ProtectorID, keyStored, keyID.EncryptedKeySHA256, host.ID, host.TeamID)
 		return ctxerr.Wrap(ctx, err, "record the host's disk encryption result")
 	})
+}
+
+// OpenframeDiskEncryptionKeyProtectorID returns the BitLocker Key ID fleetd sent with the host's key whose encrypted value
+// has the SHA-256 encryptedKeySHA256, or "": the key may have been sent without one, or the ID may be of another key.
+func (ds *Datastore) OpenframeDiskEncryptionKeyProtectorID(ctx context.Context, host *fleet.Host, encryptedKeySHA256 string) (string, error) {
+	var id string
+	err := sqlx.GetContext(ctx, ds.reader(ctx), &id, `
+		SELECT key_protector_id FROM openframe_host_disk_encryption
+		WHERE host_id = ? AND team_id <=> ? AND encrypted_key_sha256 = ? AND encrypted_key_sha256 != ''`,
+		host.ID, host.TeamID, encryptedKeySHA256)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, ctxerr.Wrap(ctx, err, "read the BitLocker Key ID of the host's key")
 }
 
 // openframeClearDiskEncryptionResults follows upstream where it deletes the hosts' key rows: the disk may be another one
@@ -284,7 +305,9 @@ func openframeClearDiskEncryptionResults(ctx context.Context, tx sqlx.ExtContext
 	if !openframeWindowsDiskEncryptionEnabled(ctx) || len(hostIDs) == 0 {
 		return nil
 	}
-	stmt, args, err := sqlx.In(`UPDATE openframe_host_disk_encryption SET client_error = '', key_stored_at = NULL WHERE host_id IN (?)`, hostIDs)
+	stmt, args, err := sqlx.In(`UPDATE openframe_host_disk_encryption
+		SET client_error = '', key_stored_at = NULL, key_protector_id = '', encrypted_key_sha256 = ''
+		WHERE host_id IN (?)`, hostIDs)
 	if err != nil {
 		return ctxerr.Wrap(ctx, err, "build the cleared disk encryption results")
 	}
@@ -300,7 +323,7 @@ func openframeLiftDiskEncryptionOnTeamChange(ctx context.Context, tx sqlx.ExtCon
 	}
 	stmt, args, err := sqlx.In(`
 		UPDATE openframe_host_disk_encryption
-		SET required = 0, client_error = '', key_stored_at = NULL
+		SET required = 0, client_error = '', key_stored_at = NULL, key_protector_id = '', encrypted_key_sha256 = ''
 		WHERE host_id IN (?) AND NOT (team_id <=> ?)`, hostIDs, teamID)
 	if err != nil {
 		return ctxerr.Wrap(ctx, err, "build the requirement lifted on team change")

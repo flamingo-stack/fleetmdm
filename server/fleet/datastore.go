@@ -1260,8 +1260,12 @@ type Datastore interface {
 	OpenframeReplaceHostsDiskEncryption(ctx context.Context, hostIDs []uint, generation int64, maxLift *uint) (OpenframeDiskEncryptionReplaced, error)
 	// OpenframeHostDiskEncryption returns what OpenFrame asked of the host in its tenant.
 	OpenframeHostDiskEncryption(ctx context.Context, host *Host) (OpenframeDiskEncryption, error)
-	// OpenframeRecordDiskEncryptionResult records what fleetd reported for the host, without the key.
-	OpenframeRecordDiskEncryptionResult(ctx context.Context, host *Host, clientError string, keyStored bool) error
+	// OpenframeRecordDiskEncryptionResult records what fleetd reported for the host, without the key: keyID is of the key
+	// stored, when keyStored.
+	OpenframeRecordDiskEncryptionResult(ctx context.Context, host *Host, clientError string, keyStored bool, keyID OpenframeDiskEncryptionKeyID) error
+	// OpenframeDiskEncryptionKeyProtectorID returns the BitLocker Key ID of the host's stored key whose encrypted value has
+	// the SHA-256 encryptedKeySHA256, "" when Fleet has none for that key.
+	OpenframeDiskEncryptionKeyProtectorID(ctx context.Context, host *Host, encryptedKeySHA256 string) (string, error)
 	// <<< OPENFRAME(windows-disk-encryption)
 
 	// >>> OPENFRAME(windows-lock): BitLocker hard lock of Windows hosts — openframe/docs/windows-lock.md
