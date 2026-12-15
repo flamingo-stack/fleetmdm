@@ -1345,7 +1345,7 @@ func (svc *Service) GetMDMWindowsManagementResponse(ctx context.Context, reqSync
 	svc.authz.SkipAuthorization(ctx)
 
 	// >>> OPENFRAME(windows-host-mdm): when the PC last called — openframe/docs/windows-host-mdm.md
-	if requestAuthState == RequestAuthStateTrusted || requestAuthState == RequestAuthStateRekey {
+	if requestAuthState == RequestAuthStateTrusted {
 		if err := svc.ds.OpenframeRecordWindowsMDMCheckIn(ctx, enrolledDevice.HostUUID); err != nil {
 			svc.logger.WarnContext(ctx, "recording the Windows MDM check-in for OpenFrame", "err", err)
 			ctxerr.Handle(ctx, err)

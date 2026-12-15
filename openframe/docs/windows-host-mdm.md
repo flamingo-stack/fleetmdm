@@ -40,6 +40,7 @@ characters. Fleet servers without the endpoint answer 404, which fleetd logs.
 
 ## Check-in
 
-The management session records the check-in of the host that the enrollment's `host_uuid` names in the tenant of the
+A trusted management session (the device certificate names the device) records the check-in; the rekey step, which
+has no credential check, records nothing. It records the check-in of the host that the enrollment's `host_uuid` names in the tenant of the
 session. Without a tenant nothing is recorded. Windows polls every minute until fleetd can wake it, then every
 8 hours (`windowsMDMRelaxedPollIntervalMinutes`), so a check-in hours ago is normal for a healthy PC.

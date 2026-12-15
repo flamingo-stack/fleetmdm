@@ -5,6 +5,7 @@ package update
 import (
 	"time"
 
+	"github.com/fleetdm/fleet/v4/client"
 	"github.com/rs/zerolog/log"
 )
 
@@ -14,14 +15,20 @@ type openframeWindowsMDMEnrollErrorReporter interface {
 	OpenframeReportWindowsMDMEnrollError(enrollError string) error
 }
 
+var _ openframeWindowsMDMEnrollErrorReporter = (*client.OrbitClient)(nil)
+
 type openframeEnrollErrorReport struct {
 	lastSent   string
 	lastSentAt time.Time
 }
 
-func (r *openframeEnrollErrorReport) send(client any, enrollErr error, now time.Time) {
-	reporter, ok := client.(openframeWindowsMDMEnrollErrorReporter)
-	if !ok || enrollErr == nil {
+func (r *openframeEnrollErrorReport) send(orbitClient OrbitNodeKeyGetter, enrollErr error, now time.Time) {
+	if enrollErr == nil {
+		return
+	}
+	reporter, ok := orbitClient.(openframeWindowsMDMEnrollErrorReporter)
+	if !ok {
+		log.Warn().Msgf("%T cannot send the Windows MDM enrollment error to Fleet", orbitClient)
 		return
 	}
 	text := enrollErr.Error()

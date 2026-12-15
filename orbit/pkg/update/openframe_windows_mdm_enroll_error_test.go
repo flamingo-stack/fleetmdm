@@ -25,6 +25,10 @@ func (c *openframeEnrollErrorClient) OpenframeReportWindowsMDMEnrollError(enroll
 	return nil
 }
 
+type openframeNodeKeyOnly struct{}
+
+func (openframeNodeKeyOnly) GetNodeKey() (string, error) { return "key", nil }
+
 func TestOpenframeEnrollErrorReport(t *testing.T) {
 	client := &openframeEnrollErrorClient{}
 	var report openframeEnrollErrorReport
@@ -44,7 +48,7 @@ func TestOpenframeEnrollErrorReport(t *testing.T) {
 	report.send(client, errors.New("0x80180001"), start.Add(3*time.Hour+time.Minute))
 	require.Equal(t, "0x80180001", client.sent[len(client.sent)-1], "an error that failed to send is sent on the next attempt")
 
-	report.send(struct{}{}, errors.New("ignored"), start)
+	report.send(openframeNodeKeyOnly{}, errors.New("ignored"), start)
 	report.send(client, nil, start.Add(5*time.Hour))
 	require.Len(t, client.sent, 4, "nothing without a reporter or an error")
 }
