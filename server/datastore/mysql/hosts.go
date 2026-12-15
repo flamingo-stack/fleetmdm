@@ -588,6 +588,7 @@ var hostRefs = []string{
 	"host_updates",
 	"host_disk_encryption_keys",
 	"openframe_host_disk_encryption", // OPENFRAME(windows-disk-encryption)
+	"openframe_host_mdm",             // OPENFRAME(windows-host-mdm)
 	"host_software_installed_paths",
 	"host_software_windows_details", // OPENFRAME(software-windows-details)
 	"query_results",
@@ -2546,6 +2547,11 @@ func (ds *Datastore) EnrollOrbit(ctx context.Context, opts ...fleet.DatastoreEnr
 				if _, err := tx.ExecContext(ctx, `DELETE FROM host_mdm WHERE host_id = ?`, enrolledHostInfo.ID); err != nil {
 					return ctxerr.Wrap(ctx, err, "orbit enroll error clearing host_mdm entry on platform change re-enrollment")
 				}
+				// >>> OPENFRAME(windows-host-mdm): no Windows MDM facts for a host that is no longer Windows — openframe/docs/windows-host-mdm.md
+				if err := openframeDeleteHostMDM(ctx, tx, enrolledHostInfo.ID); err != nil {
+					return err
+				}
+				// <<< OPENFRAME(windows-host-mdm)
 			}
 
 		case errors.Is(err, sql.ErrNoRows):
@@ -3779,6 +3785,11 @@ func (ds *Datastore) AddHostsToTeam(ctx context.Context, params *fleet.AddHostsT
 					return ctxerr.Wrap(ctx, err, "AddHostsToTeam lift disk encryption requirement")
 				}
 				// <<< OPENFRAME(windows-disk-encryption)
+				// >>> OPENFRAME(windows-host-mdm): the facts follow the host to its new tenant — openframe/docs/windows-host-mdm.md
+				if err := openframeSetHostsMDMTeam(ctx, tx, hostIDsBatch, teamID); err != nil {
+					return err
+				}
+				// <<< OPENFRAME(windows-host-mdm)
 
 				return nil
 			},

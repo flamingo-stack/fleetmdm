@@ -605,6 +605,7 @@ var extraDetailQueries = map[string]DetailQuery{
 		Platforms:        []string{"darwin"},
 		Discovery:        discoveryTable("mdm"),
 	},
+	// >>> OPENFRAME(windows-host-mdm): the query also reads EditionID, which tells Windows Home — openframe/docs/windows-host-mdm.md
 	"mdm_windows": {
 		// we get most of the MDM information for Windows from the
 		// `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Enrollments\%%`
@@ -657,7 +658,8 @@ var extraDetailQueries = map[string]DetailQuery{
 						e.aad_resource_id,
 						e.discovery_service_url,
 						e.provider_id,
-						i.installation_type
+						i.installation_type,
+						(SELECT data FROM registry WHERE path = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\EditionID' LIMIT 1) AS edition_id
 					FROM installation_info i
 					LEFT JOIN enrollment_info e ON e.upn IS NOT NULL
 			-- coalesce to 'unknown' and keep that state in the list
@@ -674,6 +676,7 @@ var extraDetailQueries = map[string]DetailQuery{
 		DirectIngestFunc: directIngestMDMWindows,
 		Platforms:        []string{"windows"},
 	},
+	// <<< OPENFRAME(windows-host-mdm)
 	"munki_info": {
 		Query:            `select version, errors, warnings from munki_info;`,
 		DirectIngestFunc: directIngestMunkiInfo,
@@ -2907,7 +2910,12 @@ func deduceMDMNameWindows(data map[string]string) string {
 func directIngestMDMWindows(ctx context.Context, logger *slog.Logger, host *fleet.Host, ds fleet.Datastore, rows []map[string]string) error {
 	if len(rows) == 0 {
 		// no mdm information in the registry
-		return ds.SetOrUpdateMDMData(ctx, host.ID, false, false, "", false, "", "", false)
+		// >>> OPENFRAME(windows-host-mdm): the facts OpenFrame reads — openframe/docs/windows-host-mdm.md
+		if err := ds.SetOrUpdateMDMData(ctx, host.ID, false, false, "", false, "", "", false); err != nil {
+			return err
+		}
+		return ds.OpenframeSetHostWindowsMDM(ctx, host.ID, fleet.OpenframeHostWindowsMDM{})
+		// <<< OPENFRAME(windows-host-mdm)
 	}
 	if len(rows) > 1 {
 		logger.WarnContext(ctx, fmt.Sprintf("mdm expected single result got %d",
@@ -2956,7 +2964,8 @@ func directIngestMDMWindows(ctx context.Context, logger *slog.Logger, host *flee
 		host.RefetchCriticalQueriesUntil = nil
 	}
 
-	return ds.SetOrUpdateMDMData(ctx,
+	// >>> OPENFRAME(windows-host-mdm): the facts OpenFrame reads — openframe/docs/windows-host-mdm.md
+	if err := ds.SetOrUpdateMDMData(ctx,
 		host.ID,
 		isServer,
 		enrolled,
@@ -2965,7 +2974,16 @@ func directIngestMDMWindows(ctx context.Context, logger *slog.Logger, host *flee
 		mdmSolutionName,
 		"",
 		false, // isPersonalEnrollment is always false for Windows hosts
-	)
+	); err != nil {
+		return err
+	}
+	return ds.OpenframeSetHostWindowsMDM(ctx, host.ID, fleet.OpenframeHostWindowsMDM{
+		Enrolled:  enrolled,
+		MDMName:   mdmSolutionName,
+		IsServer:  &isServer,
+		EditionID: new(data["edition_id"]),
+	})
+	// <<< OPENFRAME(windows-host-mdm)
 }
 
 func directIngestMunkiInfo(ctx context.Context, logger *slog.Logger, host *fleet.Host, ds fleet.Datastore, rows []map[string]string) error {
@@ -3002,7 +3020,12 @@ func directIngestDiskEncryption(ctx context.Context, logger *slog.Logger, host *
 
 func directIngestDiskEncryptionWindows(ctx context.Context, logger *slog.Logger, host *fleet.Host, ds fleet.Datastore, rows []map[string]string) error {
 	if len(rows) == 0 {
-		return ds.SetOrUpdateHostDisksEncryption(ctx, host.ID, false, nil)
+		// >>> OPENFRAME(windows-host-mdm): the facts OpenFrame reads — openframe/docs/windows-host-mdm.md
+		if err := ds.SetOrUpdateHostDisksEncryption(ctx, host.ID, false, nil); err != nil {
+			return err
+		}
+		return ds.OpenframeSetHostBitLocker(ctx, host.ID, fleet.OpenframeHostBitLocker{})
+		// <<< OPENFRAME(windows-host-mdm)
 	}
 
 	row := rows[0]
@@ -3025,7 +3048,15 @@ func directIngestDiskEncryptionWindows(ctx context.Context, logger *slog.Logger,
 	}
 	// protectionStatusVal == 2 (unknown) or any other value: leave protectionStatus as nil
 
-	return ds.SetOrUpdateHostDisksEncryption(ctx, host.ID, encrypted, protectionStatus)
+	// >>> OPENFRAME(windows-host-mdm): the facts OpenFrame reads — openframe/docs/windows-host-mdm.md
+	if err := ds.SetOrUpdateHostDisksEncryption(ctx, host.ID, encrypted, protectionStatus); err != nil {
+		return err
+	}
+	return ds.OpenframeSetHostBitLocker(ctx, host.ID, fleet.OpenframeHostBitLocker{
+		ConversionStatus: &conversionStatus,
+		ProtectionStatus: protectionStatus,
+	})
+	// <<< OPENFRAME(windows-host-mdm)
 }
 
 // directIngestDiskEncryptionKeyFileDarwin ingests the FileVault key from the `filevault_prk`

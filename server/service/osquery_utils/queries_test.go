@@ -1108,6 +1108,11 @@ func TestDirectIngestMDMFleetEnrollRef(t *testing.T) {
 
 func TestDirectIngestMDMWindows(t *testing.T) {
 	ds := new(mock.Store)
+	// >>> OPENFRAME(windows-host-mdm): covered in openframe_windows_host_mdm_test.go
+	ds.OpenframeSetHostWindowsMDMFunc = func(ctx context.Context, hostID uint, mdm fleet.OpenframeHostWindowsMDM) error {
+		return nil
+	}
+	// <<< OPENFRAME(windows-host-mdm)
 	cases := []struct {
 		name                 string
 		data                 []map[string]string
@@ -2208,6 +2213,11 @@ func TestUsesMacOSDiskEncryptionQueryDoesNotGateOnSecureToken(t *testing.T) {
 
 func TestDirectIngestDiskEncryptionWindows(t *testing.T) {
 	ds := new(mock.Store)
+	// >>> OPENFRAME(windows-host-mdm): covered in openframe_windows_host_mdm_test.go
+	ds.OpenframeSetHostBitLockerFunc = func(ctx context.Context, hostID uint, bitLocker fleet.OpenframeHostBitLocker) error {
+		return nil
+	}
+	// <<< OPENFRAME(windows-host-mdm)
 	var gotEncrypted bool
 	var gotProtectionStatus *int
 	ds.SetOrUpdateHostDisksEncryptionFunc = func(ctx context.Context, id uint, encrypted bool, bitlockerProtectionStatus *int) error {

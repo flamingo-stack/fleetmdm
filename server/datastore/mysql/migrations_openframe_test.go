@@ -570,3 +570,63 @@ func TestMigrateOpenframeDiskEncryptionKeyProtectorID(t *testing.T) {
 	require.NoError(t, openframemigrations.Up_20261213000001(tx.Tx), "a second run finds both columns and changes nothing")
 	require.NoError(t, openframemigrations.Down_20261213000001(tx.Tx))
 }
+
+func TestMigrateOpenframeHostMDM(t *testing.T) {
+	ds := CreateMySQLDS(t)
+	ctx := t.Context()
+	db := ds.writer(ctx)
+	team, err := ds.NewTeam(ctx, &fleet.Team{Name: "openframe-host-mdm"})
+	require.NoError(t, err)
+
+	newHost := func(name, platform string) *fleet.Host {
+		h := test.NewHost(t, ds, name, "", name+"-key", name+"-osq", time.Now())
+		_, err := db.ExecContext(ctx, "UPDATE hosts SET platform = ?, team_id = ? WHERE id = ?", platform, team.ID, h.ID)
+		require.NoError(t, err)
+		return h
+	}
+	enrolled, intune, unknown, mac := newHost("hm-fleet", "windows"), newHost("hm-intune", "windows"), newHost("hm-new", "windows"), newHost("hm-mac", "darwin")
+	require.NoError(t, ds.SetOrUpdateMDMData(ctx, enrolled.ID, false, true, "https://fleet.example.com", false, fleet.WellKnownMDMFleet, "", false))
+	require.NoError(t, ds.SetOrUpdateHostDisksEncryption(ctx, enrolled.ID, true, new(fleet.BitLockerProtectionStatusOn)))
+	require.NoError(t, ds.SetOrUpdateMDMData(ctx, intune.ID, true, true, "https://intune.example.com", false, "Intune", "", false))
+	require.NoError(t, ds.SetOrUpdateHostDisksEncryption(ctx, intune.ID, false, new(fleet.BitLockerProtectionStatusOff)))
+	require.NoError(t, ds.SetOrUpdateMDMData(ctx, mac.ID, false, true, "https://fleet.example.com", false, fleet.WellKnownMDMFleet, "", false))
+
+	_, err = db.ExecContext(ctx, "DROP TABLE IF EXISTS openframe_host_mdm")
+	require.NoError(t, err)
+	require.NoError(t, ds.MigrateOpenframe(ctx))
+
+	type row struct {
+		HostID           uint    `db:"host_id"`
+		TeamID           *uint   `db:"team_id"`
+		MDMEnrolled      *bool   `db:"mdm_enrolled"`
+		MDMName          string  `db:"mdm_name"`
+		IsServer         *bool   `db:"is_server"`
+		ConversionStatus *int    `db:"bitlocker_conversion_status"`
+		ProtectionStatus *int    `db:"bitlocker_protection_status"`
+		EnrollError      string  `db:"enroll_error"`
+		LastCheckInAt    *string `db:"last_mdm_checkin_at"`
+	}
+	var rows []row
+	require.NoError(t, sqlx.SelectContext(ctx, db, &rows, `
+		SELECT host_id, team_id, mdm_enrolled, mdm_name, is_server, bitlocker_conversion_status, bitlocker_protection_status,
+			enroll_error, last_mdm_checkin_at
+		FROM openframe_host_mdm ORDER BY host_id`))
+	require.Equal(t, []row{
+		{HostID: enrolled.ID, TeamID: &team.ID, MDMEnrolled: new(true), MDMName: fleet.WellKnownMDMFleet, IsServer: new(false),
+			ConversionStatus: new(fleet.BitLockerConversionStatusFullyEncrypted), ProtectionStatus: new(fleet.BitLockerProtectionStatusOn)},
+		{HostID: intune.ID, TeamID: &team.ID, MDMEnrolled: new(true), MDMName: "Intune", IsServer: new(true),
+			ProtectionStatus: new(fleet.BitLockerProtectionStatusOff)},
+		{HostID: unknown.ID, TeamID: &team.ID},
+	}, rows, "every Windows host with its last known state; a disk not fully encrypted has no conversion status yet")
+
+	_, err = db.ExecContext(ctx, "UPDATE openframe_host_mdm SET enroll_error = 'kept' WHERE host_id = ?", unknown.ID)
+	require.NoError(t, err)
+	tx, err := db.BeginTxx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback() //nolint:errcheck
+	require.NoError(t, openframemigrations.Up_20261215000001(tx.Tx), "a second run")
+	var kept string
+	require.NoError(t, tx.GetContext(ctx, &kept, "SELECT enroll_error FROM openframe_host_mdm WHERE host_id = ?", unknown.ID))
+	require.Equal(t, "kept", kept, "a second run leaves the rows as they are")
+	require.NoError(t, openframemigrations.Down_20261215000001(tx.Tx))
+}

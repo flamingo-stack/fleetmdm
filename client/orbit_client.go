@@ -925,6 +925,19 @@ func (oc *OrbitClient) SetOrUpdateDiskEncryptionKey(diskEncryptionStatus fleet.O
 	return nil
 }
 
+// >>> OPENFRAME(windows-host-mdm): why the PC failed to enroll in Windows MDM — openframe/docs/windows-host-mdm.md
+
+// OpenframeReportWindowsMDMEnrollError sends Fleet why the host failed to enroll in Windows MDM.
+func (oc *OrbitClient) OpenframeReportWindowsMDMEnrollError(enrollError string) error {
+	verb, path := "POST", "/api/fleet/orbit/windows_mdm_enroll_error"
+	var resp fleet.OpenframeOrbitPostWindowsMDMEnrollErrorResponse
+	return oc.authenticatedRequest(verb, path, &fleet.OpenframeOrbitPostWindowsMDMEnrollErrorRequest{
+		EnrollError: enrollError,
+	}, &resp)
+}
+
+// <<< OPENFRAME(windows-host-mdm)
+
 const httpTraceTimeFormat = "2006-01-02T15:04:05Z"
 
 var testStdoutHTTPTracer = &httptrace.ClientTrace{

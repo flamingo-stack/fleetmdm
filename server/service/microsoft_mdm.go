@@ -1344,6 +1344,15 @@ func (svc *Service) GetMDMWindowsManagementResponse(ctx context.Context, reqSync
 	// Token is authorized
 	svc.authz.SkipAuthorization(ctx)
 
+	// >>> OPENFRAME(windows-host-mdm): when the PC last called — openframe/docs/windows-host-mdm.md
+	if requestAuthState == RequestAuthStateTrusted || requestAuthState == RequestAuthStateRekey {
+		if err := svc.ds.OpenframeRecordWindowsMDMCheckIn(ctx, enrolledDevice.HostUUID); err != nil {
+			svc.logger.WarnContext(ctx, "recording the Windows MDM check-in for OpenFrame", "err", err)
+			ctxerr.Handle(ctx, err)
+		}
+	}
+	// <<< OPENFRAME(windows-host-mdm)
+
 	if requestAuthState == RequestAuthStateRekey {
 		// If we signalled to rekey the device, we short-circuit into a rekey flow.
 		return svc.rekeyWindowsDevice(ctx, reqSyncML)
@@ -3206,6 +3215,15 @@ func (svc *Service) storeWindowsMDMEnrolledDevice(ctx context.Context, userID st
 					}
 				}
 			}
+			// >>> OPENFRAME(windows-host-mdm): enrolled here, without waiting for osquery — openframe/docs/windows-host-mdm.md
+			if err := svc.ds.OpenframeSetHostWindowsMDM(ctx, hosts[0].ID, fleet.OpenframeHostWindowsMDM{
+				Enrolled: true,
+				MDMName:  fleet.WellKnownMDMFleet,
+			}); err != nil {
+				svc.logger.WarnContext(ctx, "recording the Windows MDM enrollment for OpenFrame", "err", err)
+				ctxerr.Handle(ctx, err)
+			}
+			// <<< OPENFRAME(windows-host-mdm)
 
 			// Queue this host's profiles right away instead of waiting for the cron's next pass (mirrors Apple's
 			// post-enrollment ReconcileProfilesForEnrollingHost). Best-effort: on failure the enrollment still

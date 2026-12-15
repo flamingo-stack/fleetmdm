@@ -1268,6 +1268,19 @@ type Datastore interface {
 	OpenframeDiskEncryptionKeyProtectorID(ctx context.Context, host *Host, encryptedKeySHA256 string) (string, error)
 	// <<< OPENFRAME(windows-disk-encryption)
 
+	// >>> OPENFRAME(windows-host-mdm): MDM and BitLocker facts of every Windows host — openframe/docs/windows-host-mdm.md
+	// OpenframeSetHostWindowsMDM records the MDM enrollment the Windows host reported. Enrolled in this Fleet clears its
+	// enrollment error.
+	OpenframeSetHostWindowsMDM(ctx context.Context, hostID uint, mdm OpenframeHostWindowsMDM) error
+	// OpenframeSetHostBitLocker records the BitLocker state the Windows host reported.
+	OpenframeSetHostBitLocker(ctx context.Context, hostID uint, bitLocker OpenframeHostBitLocker) error
+	// OpenframeRecordWindowsMDMEnrollError records why the Windows host failed to enroll in MDM.
+	OpenframeRecordWindowsMDMEnrollError(ctx context.Context, hostID uint, enrollError string) error
+	// OpenframeRecordWindowsMDMCheckIn records an MDM session of the Windows host of the tenant in ctx, at most once
+	// every 15 minutes.
+	OpenframeRecordWindowsMDMCheckIn(ctx context.Context, hostUUID string) error
+	// <<< OPENFRAME(windows-host-mdm)
+
 	// >>> OPENFRAME(windows-lock): BitLocker hard lock of Windows hosts — openframe/docs/windows-lock.md
 	// OpenframeQueueWindowsUnlock queues the unlock script of a locked Windows host when OpenframeWindowsUnlockDue says
 	// it is due, unless an unlock or a wipe is pending, and reports whether it did.

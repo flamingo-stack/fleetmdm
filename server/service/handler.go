@@ -1072,6 +1072,10 @@ func attachFleetAPIRoutes(r *mux.Router, svc fleet.Service, config config.FleetC
 
 	oeWindowsMDM := oe.WithCustomMiddleware(mdmConfiguredMiddleware.VerifyWindowsMDM())
 	oeWindowsMDM.POST("/api/fleet/orbit/disk_encryption_key", postOrbitDiskEncryptionKeyEndpoint, fleet.OrbitPostDiskEncryptionKeyRequest{})
+	// >>> OPENFRAME(windows-host-mdm): why fleetd failed to enroll the host — openframe/docs/windows-host-mdm.md
+	oeWindowsMDM.POST("/api/fleet/orbit/windows_mdm_enroll_error", openframePostOrbitWindowsMDMEnrollErrorEndpoint,
+		fleet.OpenframeOrbitPostWindowsMDMEnrollErrorRequest{})
+	// <<< OPENFRAME(windows-host-mdm)
 
 	oe.POST("/api/fleet/orbit/luks_data", postOrbitLUKSEndpoint, fleet.OrbitPostLUKSRequest{})
 
