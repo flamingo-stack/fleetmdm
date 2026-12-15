@@ -219,6 +219,7 @@ func (ds *Datastore) QueryByName(
 		teamID = &pinned
 	}
 	// <<< OPENFRAME(mysql-multitenancy)
+	// >>> OPENFRAME(kafka-result-log): the result log routing reads the query topic by name — openframe/docs/kafka-result-log.md
 	stmt := `
 		SELECT
 			id,
@@ -235,11 +236,13 @@ func (ds *Datastore) QueryByName(
 			automations_enabled,
 			logging_type,
 			discard_data,
+			openframe_result_topic,
 			created_at,
 			updated_at
 		FROM queries
 		WHERE name = ?
 	`
+	// <<< OPENFRAME(kafka-result-log)
 	args := []interface{}{name}
 	whereClause := " AND team_id_char = ''"
 	if teamID != nil {
@@ -283,6 +286,7 @@ func (ds *Datastore) NewQuery(
 	}
 	// <<< OPENFRAME(mysql-multitenancy)
 
+	// >>> OPENFRAME(kafka-result-log): store the query Kafka topic — openframe/docs/kafka-result-log.md
 	queryStatement := `
 		INSERT INTO queries (
 			name,
@@ -300,10 +304,12 @@ func (ds *Datastore) NewQuery(
 			logging_type,
 			discard_data,
 			openframe_managed,
+			openframe_result_topic,
 			created_at,
 			updated_at
-		) VALUES ( ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? )
+		) VALUES ( ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? )
 	`
+	// <<< OPENFRAME(kafka-result-log)
 
 	result, err := ds.writer(ctx).ExecContext(
 		ctx,
@@ -323,6 +329,7 @@ func (ds *Datastore) NewQuery(
 		query.Logging,
 		query.DiscardData,
 		query.OpenframeManaged,
+		query.OpenframeResultTopic, // OPENFRAME(kafka-result-log)
 		query.CreatedAt,
 		query.UpdatedAt,
 	)
@@ -485,6 +492,7 @@ func (ds *Datastore) SaveQuery(ctx context.Context, q *fleet.Query, shouldDiscar
 	}
 	// <<< OPENFRAME(mysql-multitenancy)
 
+	// >>> OPENFRAME(kafka-result-log): store the query Kafka topic — openframe/docs/kafka-result-log.md
 	updateSQL := `
 		UPDATE queries
 		SET name                = ?,
@@ -501,9 +509,11 @@ func (ds *Datastore) SaveQuery(ctx context.Context, q *fleet.Query, shouldDiscar
 			automations_enabled = ?,
 			logging_type        = ?,
 			discard_data		= ?,
-			openframe_managed   = ?
+			openframe_managed   = ?,
+			openframe_result_topic = ?
 		WHERE id = ?
 	`
+	// <<< OPENFRAME(kafka-result-log)
 	result, err := ds.writer(ctx).ExecContext(
 		ctx,
 		updateSQL,
@@ -522,6 +532,7 @@ func (ds *Datastore) SaveQuery(ctx context.Context, q *fleet.Query, shouldDiscar
 		q.Logging,
 		q.DiscardData,
 		q.OpenframeManaged,
+		q.OpenframeResultTopic, // OPENFRAME(kafka-result-log)
 		q.ID)
 	if err != nil {
 		return ctxerr.Wrap(ctx, err, "updating query")
@@ -813,6 +824,7 @@ func (ds *Datastore) Query(ctx context.Context, id uint) (*fleet.Query, error) {
 }
 
 func query(ctx context.Context, db sqlx.QueryerContext, id uint) (*fleet.Query, error) {
+	// >>> OPENFRAME(kafka-result-log): return the query Kafka topic — openframe/docs/kafka-result-log.md
 	sqlQuery := `
 		SELECT
 			q.id,
@@ -830,6 +842,7 @@ func query(ctx context.Context, db sqlx.QueryerContext, id uint) (*fleet.Query, 
 			q.logging_type,
 			q.discard_data,
 			q.openframe_managed,
+			q.openframe_result_topic,
 			q.created_at,
 			q.updated_at,
 			q.discard_data,
@@ -847,6 +860,7 @@ func query(ctx context.Context, db sqlx.QueryerContext, id uint) (*fleet.Query, 
 			ON (ag.id = q.id AND ag.global_stats = ? AND ag.type = ?)
 		WHERE q.id = ?
 	`
+	// <<< OPENFRAME(kafka-result-log)
 	args := []interface{}{false, fleet.AggregatedStatsTypeScheduledQuery, id}
 	// >>> OPENFRAME(mysql-multitenancy): scope by-id (scheduled-)query reads to this process's team
 	// so a tenant cannot read another tenant's query by id on a shared DB; foreign (or global,
@@ -894,6 +908,7 @@ func (ds *Datastore) ListQueries(ctx context.Context, opt fleet.ListQueryOptions
 		opt.MergeInherited = false
 	}
 	// <<< OPENFRAME(mysql-multitenancy)
+	// >>> OPENFRAME(kafka-result-log): return the query Kafka topic — openframe/docs/kafka-result-log.md
 	getQueriesStmt := `
 		SELECT
 			q.id,
@@ -911,6 +926,7 @@ func (ds *Datastore) ListQueries(ctx context.Context, opt fleet.ListQueryOptions
 			q.logging_type,
 			q.discard_data,
 			q.openframe_managed,
+			q.openframe_result_topic,
 			q.created_at,
 			q.updated_at,
 			COALESCE(u.name, '<deleted>') AS author_name,
@@ -924,6 +940,7 @@ func (ds *Datastore) ListQueries(ctx context.Context, opt fleet.ListQueryOptions
 		LEFT JOIN users u ON (q.author_id = u.id)
 		LEFT JOIN aggregated_stats ag ON (ag.id = q.id AND ag.global_stats = ? AND ag.type = ?)
 	`
+	// <<< OPENFRAME(kafka-result-log)
 
 	args := []interface{}{false, fleet.AggregatedStatsTypeScheduledQuery}
 	whereClauses := "WHERE saved = true"

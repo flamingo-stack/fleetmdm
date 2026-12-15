@@ -236,21 +236,6 @@ func (svc *Service) LoggingConfig(ctx context.Context) (*fleet.Logging, error) {
 					Server:        conf.Nats.Server,
 				},
 			}
-		// >>> OPENFRAME(kafka-result-log): native Kafka log writer — openframe/docs/kafka-result-log.md
-		case "kafka":
-			if !conf.Openframe.KafkaResultLog.Enabled {
-				return nil, ctxerr.Errorf(ctx, "unrecognized logging plugin: %s", lp.plugin)
-			}
-			*lp.target = fleet.LoggingPlugin{
-				Plugin: "kafka",
-				Config: fleet.KafkaConfig{
-					Brokers:     conf.Kafka.Brokers,
-					StatusTopic: conf.Kafka.StatusTopic,
-					ResultTopic: conf.Kafka.ResultTopic,
-					AuditTopic:  conf.Kafka.AuditTopic,
-				},
-			}
-		// <<< OPENFRAME(kafka-result-log)
 		default:
 			return nil, ctxerr.Errorf(ctx, "unrecognized logging plugin: %s", lp.plugin)
 		}

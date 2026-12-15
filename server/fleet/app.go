@@ -1898,16 +1898,6 @@ type NatsConfig struct {
 	AuditSubject  string `json:"audit_subject"`
 }
 
-// >>> OPENFRAME(kafka-result-log): native Kafka log writer — openframe/docs/kafka-result-log.md
-type KafkaConfig struct {
-	Brokers     string `json:"brokers"`
-	StatusTopic string `json:"status_topic"`
-	ResultTopic string `json:"result_topic"`
-	AuditTopic  string `json:"audit_topic"`
-}
-
-// <<< OPENFRAME(kafka-result-log)
-
 // DeviceGlobalConfig is a subset of AppConfig with information used by the
 // device endpoints
 type DeviceGlobalConfig struct {

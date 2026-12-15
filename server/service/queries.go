@@ -286,6 +286,11 @@ func (svc *Service) NewQuery(ctx context.Context, p fleet.QueryPayload) (*fleet.
 		query.OpenframeManaged = *p.OpenframeManaged
 	}
 	// <<< OPENFRAME(managed-queries)
+	// >>> OPENFRAME(kafka-result-log): Kafka topic that receives this query's result logs — openframe/docs/kafka-result-log.md
+	if p.OpenframeResultTopic != nil {
+		query.OpenframeResultTopic = *p.OpenframeResultTopic
+	}
+	// <<< OPENFRAME(kafka-result-log)
 	if p.DiscardData != nil {
 		query.DiscardData = *p.DiscardData
 	}
@@ -426,6 +431,11 @@ func (svc *Service) ModifyQuery(ctx context.Context, id uint, p fleet.QueryPaylo
 		query.OpenframeManaged = *p.OpenframeManaged
 	}
 	// <<< OPENFRAME(managed-queries)
+	// >>> OPENFRAME(kafka-result-log): Kafka topic that receives this query's result logs — openframe/docs/kafka-result-log.md
+	if p.OpenframeResultTopic != nil {
+		query.OpenframeResultTopic = *p.OpenframeResultTopic
+	}
+	// <<< OPENFRAME(kafka-result-log)
 	if p.DiscardData != nil {
 		if *p.DiscardData && *p.DiscardData != query.DiscardData {
 			shouldDiscardQueryResults = true

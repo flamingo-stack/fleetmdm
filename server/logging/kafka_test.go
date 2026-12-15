@@ -3,7 +3,6 @@ package logging
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"testing"
 	"time"
 
@@ -16,13 +15,14 @@ import (
 	"github.com/twmb/franz-go/pkg/kmsg"
 )
 
-const kafkaTestTopic = "fleet.osquery.results"
+const (
+	kafkaTestTopic      = "fleet.osquery.processes"
+	kafkaOtherTestTopic = "fleet.osquery.listening-ports"
+)
 
-func TestKafkaLogWriterPublishesEnvelopeKeyedByHost(t *testing.T) {
+func TestKafkaResultLogWriterPublishesEnvelopeKeyedByHost(t *testing.T) {
 	cluster := newKafkaTestCluster(t)
-	writer, err := NewKafkaLogWriter(kafkaTestConfig(cluster, 5*time.Second))
-	require.NoError(t, err)
-	t.Cleanup(writer.Close)
+	writer := newKafkaTestWriter(t, cluster, 5*time.Second)
 
 	teamID := uint(7)
 	ctx := hostctx.NewContext(t.Context(), &fleet.Host{ID: 42, TeamID: &teamID})
@@ -31,13 +31,13 @@ func TestKafkaLogWriterPublishesEnvelopeKeyedByHost(t *testing.T) {
 		json.RawMessage(`{"name":"pack/team-7/processes","diffResults":{"removed":[{"path":"/tmp/b"}]}}`),
 	}
 
-	require.NoError(t, writer.Write(ctx, logs))
+	require.NoError(t, writer.Write(ctx, onTopic(kafkaTestTopic, logs...)))
 
-	records := consumeKafkaTestRecords(t, cluster, len(logs))
+	records := consumeKafkaTestRecords(t, cluster, kafkaTestTopic, len(logs))
 	for i, record := range records {
+		assert.Equal(t, kafkaTestTopic, record.Topic)
 		assert.Equal(t, "42", string(record.Key))
-		var envelope kafkaEnvelope
-		require.NoError(t, json.Unmarshal(record.Value, &envelope))
+		envelope := decodeKafkaEnvelope(t, record)
 		require.NotNil(t, envelope.TeamID)
 		require.NotNil(t, envelope.HostID)
 		assert.Equal(t, uint(7), *envelope.TeamID)
@@ -46,61 +46,70 @@ func TestKafkaLogWriterPublishesEnvelopeKeyedByHost(t *testing.T) {
 	}
 }
 
-func TestKafkaLogWriterPinnedTeamWinsOverHostTeam(t *testing.T) {
+func TestKafkaResultLogWriterPublishesEachLogToItsTopic(t *testing.T) {
 	cluster := newKafkaTestCluster(t)
-	writer, err := NewKafkaLogWriter(kafkaTestConfig(cluster, 5*time.Second))
-	require.NoError(t, err)
-	t.Cleanup(writer.Close)
+	writer := newKafkaTestWriter(t, cluster, 5*time.Second)
+	ctx := hostctx.NewContext(t.Context(), &fleet.Host{ID: 5})
+	processes := json.RawMessage(`{"name":"pack/Global/processes"}`)
+	ports := json.RawMessage(`{"name":"pack/Global/listening_ports"}`)
+
+	logs := []fleet.OpenframeResultLog{
+		{Topic: kafkaTestTopic, Log: processes},
+		{Topic: kafkaOtherTestTopic, Log: ports},
+	}
+	require.NoError(t, writer.Write(ctx, logs))
+
+	processRecords := consumeKafkaTestRecords(t, cluster, kafkaTestTopic, 1)
+	portRecords := consumeKafkaTestRecords(t, cluster, kafkaOtherTestTopic, 1)
+	assert.JSONEq(t, string(processes), string(decodeKafkaEnvelope(t, processRecords[0]).Log))
+	assert.JSONEq(t, string(ports), string(decodeKafkaEnvelope(t, portRecords[0]).Log))
+	assert.Equal(t, "5", string(portRecords[0].Key))
+}
+
+func TestKafkaResultLogWriterPinnedTeamWinsOverHostTeam(t *testing.T) {
+	cluster := newKafkaTestCluster(t)
+	writer := newKafkaTestWriter(t, cluster, 5*time.Second)
 
 	hostTeamID := uint(3)
 	ctx := hostctx.NewContext(t.Context(), &fleet.Host{ID: 9, TeamID: &hostTeamID})
 	ctx = fleet.NewOpenframeTeamContext(ctx, 11)
 
-	require.NoError(t, writer.Write(ctx, []json.RawMessage{json.RawMessage(`{"name":"q"}`)}))
+	require.NoError(t, writer.Write(ctx, onTopic(kafkaTestTopic, json.RawMessage(`{"name":"q"}`))))
 
-	records := consumeKafkaTestRecords(t, cluster, 1)
-	var envelope kafkaEnvelope
-	require.NoError(t, json.Unmarshal(records[0].Value, &envelope))
+	records := consumeKafkaTestRecords(t, cluster, kafkaTestTopic, 1)
+	envelope := decodeKafkaEnvelope(t, records[0])
 	require.NotNil(t, envelope.TeamID)
 	assert.Equal(t, uint(11), *envelope.TeamID)
 }
 
-func TestKafkaLogWriterWithoutHostSendsNoKey(t *testing.T) {
+func TestKafkaResultLogWriterWithoutHostSendsNoKey(t *testing.T) {
 	cluster := newKafkaTestCluster(t)
-	writer, err := NewKafkaLogWriter(kafkaTestConfig(cluster, 5*time.Second))
-	require.NoError(t, err)
-	t.Cleanup(writer.Close)
+	writer := newKafkaTestWriter(t, cluster, 5*time.Second)
 
-	require.NoError(t, writer.Write(t.Context(), []json.RawMessage{json.RawMessage(`{"name":"q"}`)}))
+	require.NoError(t, writer.Write(t.Context(), onTopic(kafkaTestTopic, json.RawMessage(`{"name":"q"}`))))
 
-	records := consumeKafkaTestRecords(t, cluster, 1)
+	records := consumeKafkaTestRecords(t, cluster, kafkaTestTopic, 1)
 	assert.Nil(t, records[0].Key)
-	var envelope kafkaEnvelope
-	require.NoError(t, json.Unmarshal(records[0].Value, &envelope))
-	assert.Nil(t, envelope.HostID)
+	assert.Nil(t, decodeKafkaEnvelope(t, records[0]).HostID)
 }
 
-func TestKafkaLogWriterReturnsErrorWhenKafkaIsDown(t *testing.T) {
+func TestKafkaResultLogWriterReturnsErrorWhenKafkaIsDown(t *testing.T) {
 	cluster := newKafkaTestCluster(t)
-	writer, err := NewKafkaLogWriter(kafkaTestConfig(cluster, time.Second))
-	require.NoError(t, err)
-	t.Cleanup(writer.Close)
+	writer := newKafkaTestWriter(t, cluster, time.Second)
 	cluster.Close()
 
-	err = writer.Write(t.Context(), []json.RawMessage{json.RawMessage(`{"name":"q"}`)})
+	err := writer.Write(t.Context(), onTopic(kafkaTestTopic, json.RawMessage(`{"name":"q"}`)))
 
 	require.Error(t, err)
 }
 
-func TestKafkaLogWriterFailsInFlightRecordWithinTimeout(t *testing.T) {
+func TestKafkaResultLogWriterFailsInFlightRecordWithinTimeout(t *testing.T) {
 	cluster := newKafkaTestCluster(t)
 	holdKafkaProduceRequests(t, cluster)
-	writer, err := NewKafkaLogWriter(kafkaTestConfig(cluster, 2*time.Second))
-	require.NoError(t, err)
-	t.Cleanup(writer.Close)
+	writer := newKafkaTestWriter(t, cluster, 2*time.Second)
 
 	started := time.Now()
-	err = writer.Write(t.Context(), []json.RawMessage{json.RawMessage(`{"name":"q"}`)})
+	err := writer.Write(t.Context(), onTopic(kafkaTestTopic, json.RawMessage(`{"name":"q"}`)))
 	elapsed := time.Since(started)
 
 	require.Error(t, err)
@@ -108,7 +117,7 @@ func TestKafkaLogWriterFailsInFlightRecordWithinTimeout(t *testing.T) {
 }
 
 func TestKafkaClientDisablesIdempotentWritesByDefault(t *testing.T) {
-	client := newKafkaTestClient(t, KafkaConfig{Brokers: "localhost:1", Topic: kafkaTestTopic, Timeout: 10 * time.Second})
+	client := newKafkaTestClient(t, KafkaConfig{Brokers: "localhost:1", Timeout: 10 * time.Second})
 
 	assert.Equal(t, true, client.OptValue(kgo.DisableIdempotentWrite))
 	assert.Equal(t, 10*time.Second, client.OptValue(kgo.RecordDeliveryTimeout))
@@ -117,49 +126,24 @@ func TestKafkaClientDisablesIdempotentWritesByDefault(t *testing.T) {
 }
 
 func TestKafkaClientKeepsIdempotentWritesWhenConfigured(t *testing.T) {
-	client := newKafkaTestClient(t, KafkaConfig{Brokers: "localhost:1", Topic: kafkaTestTopic, Timeout: 10 * time.Second, IdempotentWrites: true})
+	client := newKafkaTestClient(t, KafkaConfig{Brokers: "localhost:1", Timeout: 10 * time.Second, IdempotentWrites: true})
 
 	assert.Equal(t, false, client.OptValue(kgo.DisableIdempotentWrite))
 	assert.Equal(t, 10*time.Second, client.OptValue(kgo.RecordDeliveryTimeout))
 }
 
-func TestNewJSONLoggerRejectsKafkaPluginWhenFlagIsOff(t *testing.T) {
-	cluster := newKafkaTestCluster(t)
-	config := Config{Plugin: "kafka", Kafka: kafkaTestConfig(cluster, time.Second)}
-	config.Kafka.Enabled = false
-
-	logger, err := NewJSONLogger(t.Context(), "result", config, slog.New(slog.DiscardHandler))
-
-	require.EqualError(t, err, "unknown result log plugin: kafka")
-	assert.Nil(t, logger)
-}
-
-func TestNewJSONLoggerCreatesKafkaWriterWhenFlagIsOn(t *testing.T) {
-	cluster := newKafkaTestCluster(t)
-	config := Config{Plugin: "kafka", Kafka: kafkaTestConfig(cluster, time.Second)}
-
-	logger, err := NewJSONLogger(t.Context(), "result", config, slog.New(slog.DiscardHandler))
-
-	require.NoError(t, err)
-	writer, isKafka := logger.(*kafkaLogWriter)
-	require.True(t, isKafka)
-	t.Cleanup(writer.Close)
-}
-
-func TestKafkaLogWriterSkipsEmptyBatch(t *testing.T) {
-	writer, err := NewKafkaLogWriter(KafkaConfig{Brokers: "localhost:1", Topic: kafkaTestTopic, Timeout: time.Second})
+func TestKafkaResultLogWriterSkipsEmptyBatch(t *testing.T) {
+	writer, err := NewKafkaResultLogWriter(KafkaConfig{Brokers: "localhost:1", Timeout: time.Second})
 	require.NoError(t, err)
 	t.Cleanup(writer.Close)
 
 	require.NoError(t, writer.Write(t.Context(), nil))
 }
 
-func TestNewKafkaLogWriterRequiresBrokersAndTopic(t *testing.T) {
-	_, err := NewKafkaLogWriter(KafkaConfig{Brokers: " , ", Topic: kafkaTestTopic, Timeout: time.Second})
-	require.ErrorContains(t, err, "kafka brokers missing")
+func TestNewKafkaResultLogWriterRequiresBrokers(t *testing.T) {
+	_, err := NewKafkaResultLogWriter(KafkaConfig{Brokers: " , ", Timeout: time.Second})
 
-	_, err = NewKafkaLogWriter(KafkaConfig{Brokers: "localhost:9092", Timeout: time.Second})
-	require.ErrorContains(t, err, "kafka topic missing")
+	require.ErrorContains(t, err, "kafka brokers missing")
 }
 
 func TestSplitBrokers(t *testing.T) {
@@ -167,17 +151,33 @@ func TestSplitBrokers(t *testing.T) {
 	assert.Empty(t, splitBrokers(""))
 }
 
+func onTopic(topic string, logs ...json.RawMessage) []fleet.OpenframeResultLog {
+	routed := make([]fleet.OpenframeResultLog, 0, len(logs))
+	for _, log := range logs {
+		routed = append(routed, fleet.OpenframeResultLog{Topic: topic, Log: log})
+	}
+	return routed
+}
+
 func newKafkaTestCluster(t *testing.T) *kfake.Cluster {
-	cluster, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, kafkaTestTopic))
+	cluster, err := kfake.NewCluster(kfake.NumBrokers(1), kfake.SeedTopics(1, kafkaTestTopic, kafkaOtherTestTopic))
 	require.NoError(t, err)
 	t.Cleanup(cluster.Close)
 	return cluster
 }
 
-func consumeKafkaTestRecords(t *testing.T, cluster *kfake.Cluster, want int) []*kgo.Record {
+func newKafkaTestWriter(t *testing.T, cluster *kfake.Cluster, timeout time.Duration) *KafkaResultLogWriter {
+	brokers := cluster.ListenAddrs()[0]
+	writer, err := NewKafkaResultLogWriter(KafkaConfig{Brokers: brokers, Timeout: timeout})
+	require.NoError(t, err)
+	t.Cleanup(writer.Close)
+	return writer
+}
+
+func consumeKafkaTestRecords(t *testing.T, cluster *kfake.Cluster, topic string, want int) []*kgo.Record {
 	consumer, err := kgo.NewClient(
 		kgo.SeedBrokers(cluster.ListenAddrs()...),
-		kgo.ConsumeTopics(kafkaTestTopic),
+		kgo.ConsumeTopics(topic),
 		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
 	)
 	require.NoError(t, err)
@@ -194,9 +194,10 @@ func consumeKafkaTestRecords(t *testing.T, cluster *kfake.Cluster, want int) []*
 	return records
 }
 
-func kafkaTestConfig(cluster *kfake.Cluster, timeout time.Duration) KafkaConfig {
-	brokers := cluster.ListenAddrs()[0]
-	return KafkaConfig{Enabled: true, Brokers: brokers, Topic: kafkaTestTopic, Timeout: timeout}
+func decodeKafkaEnvelope(t *testing.T, record *kgo.Record) kafkaEnvelope {
+	var envelope kafkaEnvelope
+	require.NoError(t, json.Unmarshal(record.Value, &envelope))
+	return envelope
 }
 
 func newKafkaTestClient(t *testing.T, config KafkaConfig) *kgo.Client {

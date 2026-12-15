@@ -131,6 +131,9 @@ type OsqueryLogger struct {
 	//
 	// See https://osquery.readthedocs.io/en/stable/deployment/logging/#results-logs
 	Result fleet.JSONLogger
+	// >>> OPENFRAME(kafka-result-log): result logs of queries with a topic, nil while the feature is off — openframe/docs/kafka-result-log.md
+	OpenframeResultTopics fleet.OpenframeResultLogWriter
+	// <<< OPENFRAME(kafka-result-log)
 }
 
 // NewService creates a new service from the config struct

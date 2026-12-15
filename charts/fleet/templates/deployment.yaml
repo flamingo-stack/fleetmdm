@@ -508,24 +508,16 @@ spec:
           - name: FLEET_PUBSUB_RESULT_TOPIC
             value: "{{ .Values.osquery.logging.pubsub.resultTopic }}"
           {{- end }}
-          # >>> OPENFRAME(kafka-result-log): native Kafka log writer — openframe/docs/kafka-result-log.md
-          {{- if or (eq .Values.osquery.logging.statusPlugin "kafka") (eq .Values.osquery.logging.resultPlugin "kafka") }}
+          # >>> OPENFRAME(kafka-result-log): per-query Kafka result log sink — openframe/docs/kafka-result-log.md
+          {{- if .Values.osquery.logging.kafka.enabled }}
+          - name: FLEET_OPENFRAME_KAFKA_RESULT_LOG_ENABLED
+            value: "true"
           - name: FLEET_KAFKA_BROKERS
             value: "{{ .Values.osquery.logging.kafka.brokers }}"
           - name: FLEET_KAFKA_TIMEOUT
             value: "{{ .Values.osquery.logging.kafka.timeout }}"
           - name: FLEET_KAFKA_IDEMPOTENT_WRITES
             value: "{{ .Values.osquery.logging.kafka.idempotentWrites }}"
-          - name: FLEET_OPENFRAME_KAFKA_RESULT_LOG_ENABLED
-            value: "{{ .Values.osquery.logging.kafka.enabled }}"
-          {{- end }}
-          {{- if eq .Values.osquery.logging.statusPlugin "kafka" }}
-          - name: FLEET_KAFKA_STATUS_TOPIC
-            value: "{{ .Values.osquery.logging.kafka.statusTopic }}"
-          {{- end }}
-          {{- if eq .Values.osquery.logging.resultPlugin "kafka" }}
-          - name: FLEET_KAFKA_RESULT_TOPIC
-            value: "{{ .Values.osquery.logging.kafka.resultTopic }}"
           {{- end }}
           # <<< OPENFRAME(kafka-result-log)
           ## END OSQUERY SECTION

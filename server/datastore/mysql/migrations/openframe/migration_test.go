@@ -41,6 +41,7 @@ func TestAllOpenframeMigrationsRegistered(t *testing.T) {
 		20261212000001, // AddDiskEncryptionGeneration
 		20261213000001, // AddDiskEncryptionKeyProtectorID
 		20261215000001, // AddHostMDMTable
+		20261215000002, // AddQueriesOpenframeResultTopic
 	}
 
 	var got []int64
