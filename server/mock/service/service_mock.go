@@ -760,6 +760,8 @@ type SetOrUpdateDiskEncryptionKeyFunc func(ctx context.Context, encryptionKey st
 
 type OpenframeSetOrUpdateDiskEncryptionKeyFunc func(ctx context.Context, encryptionKey string, clientError string, keyProtectorID string) error
 
+type OpenframeRecordWindowsMDMEnrollErrorFunc func(ctx context.Context, enrollError string) error
+
 type GetMDMWindowsConfigProfileFunc func(ctx context.Context, profileUUID string) (*fleet.MDMWindowsConfigProfile, error)
 
 type DeleteMDMWindowsConfigProfileFunc func(ctx context.Context, profileUUID string) error
@@ -2092,6 +2094,9 @@ type Service struct {
 
 	OpenframeSetOrUpdateDiskEncryptionKeyFunc        OpenframeSetOrUpdateDiskEncryptionKeyFunc
 	OpenframeSetOrUpdateDiskEncryptionKeyFuncInvoked bool
+
+	OpenframeRecordWindowsMDMEnrollErrorFunc        OpenframeRecordWindowsMDMEnrollErrorFunc
+	OpenframeRecordWindowsMDMEnrollErrorFuncInvoked bool
 
 	GetMDMWindowsConfigProfileFunc        GetMDMWindowsConfigProfileFunc
 	GetMDMWindowsConfigProfileFuncInvoked bool
@@ -5017,6 +5022,13 @@ func (s *Service) OpenframeSetOrUpdateDiskEncryptionKey(ctx context.Context, enc
 	s.OpenframeSetOrUpdateDiskEncryptionKeyFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeSetOrUpdateDiskEncryptionKeyFunc(ctx, encryptionKey, clientError, keyProtectorID)
+}
+
+func (s *Service) OpenframeRecordWindowsMDMEnrollError(ctx context.Context, enrollError string) error {
+	s.mu.Lock()
+	s.OpenframeRecordWindowsMDMEnrollErrorFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeRecordWindowsMDMEnrollErrorFunc(ctx, enrollError)
 }
 
 func (s *Service) GetMDMWindowsConfigProfile(ctx context.Context, profileUUID string) (*fleet.MDMWindowsConfigProfile, error) {

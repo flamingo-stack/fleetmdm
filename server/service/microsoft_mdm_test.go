@@ -1415,6 +1415,9 @@ func TestReconcileWindowsProfilesScanBudgetHaltsDrain(t *testing.T) {
 
 func TestRekeyWindowsDevice(t *testing.T) {
 	ds := new(mock.Store)
+	// >>> OPENFRAME(windows-host-mdm): covered in openframe_windows_host_mdm_test.go
+	ds.OpenframeRecordWindowsMDMCheckInFunc = func(ctx context.Context, hostUUID string) error { return nil }
+	// <<< OPENFRAME(windows-host-mdm)
 	kv := new(mock.KVStore)
 	svc, ctx := newTestService(t, ds, nil, nil, &TestServerOpts{
 		KeyValueStore: kv,

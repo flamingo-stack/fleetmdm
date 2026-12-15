@@ -878,6 +878,14 @@ type OpenframeRecordDiskEncryptionResultFunc func(ctx context.Context, host *fle
 
 type OpenframeDiskEncryptionKeyProtectorIDFunc func(ctx context.Context, host *fleet.Host, encryptedKeySHA256 string) (string, error)
 
+type OpenframeSetHostWindowsMDMFunc func(ctx context.Context, hostID uint, mdm fleet.OpenframeHostWindowsMDM) error
+
+type OpenframeSetHostBitLockerFunc func(ctx context.Context, hostID uint, bitLocker fleet.OpenframeHostBitLocker) error
+
+type OpenframeRecordWindowsMDMEnrollErrorFunc func(ctx context.Context, hostID uint, enrollError string) error
+
+type OpenframeRecordWindowsMDMCheckInFunc func(ctx context.Context, hostUUID string) error
+
 type OpenframeQueueWindowsUnlockFunc func(ctx context.Context, hostID uint, script string) (bool, error)
 
 type OpenframeHostMDMActionRefsFunc func(ctx context.Context, hostID uint) (fleet.OpenframeHostMDMActionRefs, error)
@@ -3461,6 +3469,18 @@ type DataStore struct {
 
 	OpenframeDiskEncryptionKeyProtectorIDFunc        OpenframeDiskEncryptionKeyProtectorIDFunc
 	OpenframeDiskEncryptionKeyProtectorIDFuncInvoked bool
+
+	OpenframeSetHostWindowsMDMFunc        OpenframeSetHostWindowsMDMFunc
+	OpenframeSetHostWindowsMDMFuncInvoked bool
+
+	OpenframeSetHostBitLockerFunc        OpenframeSetHostBitLockerFunc
+	OpenframeSetHostBitLockerFuncInvoked bool
+
+	OpenframeRecordWindowsMDMEnrollErrorFunc        OpenframeRecordWindowsMDMEnrollErrorFunc
+	OpenframeRecordWindowsMDMEnrollErrorFuncInvoked bool
+
+	OpenframeRecordWindowsMDMCheckInFunc        OpenframeRecordWindowsMDMCheckInFunc
+	OpenframeRecordWindowsMDMCheckInFuncInvoked bool
 
 	OpenframeQueueWindowsUnlockFunc        OpenframeQueueWindowsUnlockFunc
 	OpenframeQueueWindowsUnlockFuncInvoked bool
@@ -8405,6 +8425,34 @@ func (s *DataStore) OpenframeDiskEncryptionKeyProtectorID(ctx context.Context, h
 	s.OpenframeDiskEncryptionKeyProtectorIDFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeDiskEncryptionKeyProtectorIDFunc(ctx, host, encryptedKeySHA256)
+}
+
+func (s *DataStore) OpenframeSetHostWindowsMDM(ctx context.Context, hostID uint, mdm fleet.OpenframeHostWindowsMDM) error {
+	s.mu.Lock()
+	s.OpenframeSetHostWindowsMDMFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeSetHostWindowsMDMFunc(ctx, hostID, mdm)
+}
+
+func (s *DataStore) OpenframeSetHostBitLocker(ctx context.Context, hostID uint, bitLocker fleet.OpenframeHostBitLocker) error {
+	s.mu.Lock()
+	s.OpenframeSetHostBitLockerFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeSetHostBitLockerFunc(ctx, hostID, bitLocker)
+}
+
+func (s *DataStore) OpenframeRecordWindowsMDMEnrollError(ctx context.Context, hostID uint, enrollError string) error {
+	s.mu.Lock()
+	s.OpenframeRecordWindowsMDMEnrollErrorFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeRecordWindowsMDMEnrollErrorFunc(ctx, hostID, enrollError)
+}
+
+func (s *DataStore) OpenframeRecordWindowsMDMCheckIn(ctx context.Context, hostUUID string) error {
+	s.mu.Lock()
+	s.OpenframeRecordWindowsMDMCheckInFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeRecordWindowsMDMCheckInFunc(ctx, hostUUID)
 }
 
 func (s *DataStore) OpenframeQueueWindowsUnlock(ctx context.Context, hostID uint, script string) (bool, error) {

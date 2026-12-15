@@ -2370,6 +2370,25 @@ CREATE TABLE `openframe_host_disk_encryption` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `openframe_host_mdm` (
+  `host_id` int unsigned NOT NULL,
+  `team_id` int unsigned DEFAULT NULL,
+  `mdm_enrolled` tinyint(1) DEFAULT NULL,
+  `mdm_name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
+  `is_server` tinyint(1) DEFAULT NULL,
+  `windows_edition_id` varchar(64) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
+  `enroll_error` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
+  `enroll_error_at` timestamp(6) NULL DEFAULT NULL,
+  `bitlocker_conversion_status` tinyint unsigned DEFAULT NULL,
+  `bitlocker_protection_status` tinyint unsigned DEFAULT NULL,
+  `last_mdm_checkin_at` timestamp(6) NULL DEFAULT NULL,
+  `updated_at` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`host_id`),
+  KEY `idx_openframe_host_mdm_team_id` (`team_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `openframe_host_enroll_owners` (
   `host_id` int unsigned NOT NULL,
   `instance_id` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,

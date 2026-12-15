@@ -1237,6 +1237,11 @@ type Service interface {
 	OpenframeSetOrUpdateDiskEncryptionKey(ctx context.Context, encryptionKey, clientError, keyProtectorID string) error
 	// <<< OPENFRAME(windows-disk-encryption)
 
+	// >>> OPENFRAME(windows-host-mdm): MDM and BitLocker facts of every Windows host — openframe/docs/windows-host-mdm.md
+	// OpenframeRecordWindowsMDMEnrollError records why fleetd failed to enroll its Windows host in MDM.
+	OpenframeRecordWindowsMDMEnrollError(ctx context.Context, enrollError string) error
+	// <<< OPENFRAME(windows-host-mdm)
+
 	// GetMDMWindowsConfigProfile retrieves the specified configuration profile.
 	GetMDMWindowsConfigProfile(ctx context.Context, profileUUID string) (*MDMWindowsConfigProfile, error)
 

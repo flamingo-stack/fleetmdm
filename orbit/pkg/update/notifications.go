@@ -144,6 +144,9 @@ type windowsMDMEnrollmentConfigReceiver struct {
 	lastEnrollRun   time.Time
 	lastUnenrollRun time.Time
 	isWindowsServer bool
+	// >>> OPENFRAME(windows-host-mdm): the last enrollment error sent to Fleet — openframe/docs/windows-host-mdm.md
+	openframeEnrollError openframeEnrollErrorReport
+	// <<< OPENFRAME(windows-host-mdm)
 }
 
 type OrbitNodeKeyGetter interface {
@@ -225,6 +228,9 @@ func (w *windowsMDMEnrollmentConfigReceiver) attemptEnrollment(notifs fleet.Orbi
 				log.Info().Msg("device is a Windows Server, skipping enrollment")
 			} else {
 				log.Info().Err(err).Msg("calling RegisterDeviceWithManagement to enroll Windows device failed")
+				// >>> OPENFRAME(windows-host-mdm): Fleet keeps why the PC failed to enroll — openframe/docs/windows-host-mdm.md
+				w.openframeEnrollError.send(w.nodeKeyGetter, err, time.Now())
+				// <<< OPENFRAME(windows-host-mdm)
 			}
 			return
 		}

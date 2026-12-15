@@ -9407,6 +9407,13 @@ func testHostsDeleteHosts(t *testing.T, ds *Datastore) {
 	`, host.ID, team.ID)
 	require.NoError(t, err)
 
+	// OPENFRAME(windows-host-mdm)
+	_, err = ds.writer(context.Background()).Exec(`
+	INSERT INTO openframe_host_mdm (host_id, team_id, mdm_enrolled)
+	VALUES (?, ?, 1);
+	`, host.ID, team.ID)
+	require.NoError(t, err)
+
 	// create an android device from this host
 	deviceID := strings.ReplaceAll(uuid.NewString(), "-", "")
 	_, err = ds.writer(context.Background()).Exec(`
