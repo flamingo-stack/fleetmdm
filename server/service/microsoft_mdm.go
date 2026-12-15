@@ -1335,7 +1335,7 @@ func (svc *Service) GetMDMWindowsManagementResponse(ctx context.Context, reqSync
 	}
 
 	// >>> OPENFRAME(windows-mdm-tenant): the tenant the device enrolled into gives the address the responses carry
-	ctx, err = svc.openframeWindowsMDMDeviceContext(ctx, enrolledDevice.ID, fleet.IsOpenframeSharedMode())
+	ctx, err = svc.openframeWindowsMDMDeviceContext(ctx, enrolledDevice.ID, openframeSharedMode(ctx))
 	if err != nil {
 		return nil, ctxerr.Wrap(ctx, err, "Windows MDM device tenant")
 	}
@@ -1345,12 +1345,7 @@ func (svc *Service) GetMDMWindowsManagementResponse(ctx context.Context, reqSync
 	svc.authz.SkipAuthorization(ctx)
 
 	// >>> OPENFRAME(windows-host-mdm): when the PC last called — openframe/docs/windows-host-mdm.md
-	if requestAuthState == RequestAuthStateTrusted {
-		if err := svc.ds.OpenframeRecordWindowsMDMCheckIn(ctx, enrolledDevice.HostUUID); err != nil {
-			svc.logger.WarnContext(ctx, "recording the Windows MDM check-in for OpenFrame", "err", err)
-			ctxerr.Handle(ctx, err)
-		}
-	}
+	svc.openframeRecordWindowsMDMCheckIn(ctx, enrolledDevice, requestAuthState)
 	// <<< OPENFRAME(windows-host-mdm)
 
 	if requestAuthState == RequestAuthStateRekey {
