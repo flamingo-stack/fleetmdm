@@ -1309,7 +1309,12 @@ func (svc *Service) SubmitDistributedQueryResults(
 	if len(labelResults) > 0 {
 		hostLabelQueries, err = svc.ds.LabelQueriesForHost(ctx, host)
 		if err != nil {
-			unrecordedResultsErr = ctxerr.Wrap(ctx, err, "retrieve label queries")
+			labelQueriesErr := ctxerr.Wrap(ctx, err, "retrieve label queries")
+			if unrecordedResultsErr == nil {
+				unrecordedResultsErr = labelQueriesErr
+			} else {
+				unrecordedResultsErr = errors.Join(unrecordedResultsErr, labelQueriesErr)
+			}
 			labelResults = nil
 		}
 	}

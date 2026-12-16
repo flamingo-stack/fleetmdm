@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/fleetdm/fleet/v4/server/config"
+	"github.com/fleetdm/fleet/v4/server/contexts/ctxerr"
 	hostctx "github.com/fleetdm/fleet/v4/server/contexts/host"
 	"github.com/fleetdm/fleet/v4/server/fleet"
 	"github.com/fleetdm/fleet/v4/server/mock"
@@ -96,6 +97,29 @@ func (f *distributedWriteFixture) submit(ctx context.Context, results fleet.Osqu
 	return f.svc.SubmitDistributedQueryResults(ctx, results, map[string]fleet.OsqueryStatus{}, map[string]string{}, map[string]*fleet.Stats{})
 }
 
+var (
+	errAppConfigUnavailable    = errors.New("app config unavailable")
+	errLabelQueriesUnavailable = errors.New("label queries unavailable")
+)
+
+func (f *distributedWriteFixture) failAppConfigAfterIngestion(failure error) {
+	const readsWhileIngestingUptime = 3
+	reads := 0
+	f.ds.AppConfigFunc = func(ctx context.Context) (*fleet.AppConfig, error) {
+		reads++
+		if reads > readsWhileIngestingUptime {
+			return nil, failure
+		}
+		return &fleet.AppConfig{}, nil
+	}
+}
+
+func (f *distributedWriteFixture) failLabelQueries(failure error) {
+	f.ds.LabelQueriesForHostFunc = func(ctx context.Context, host *fleet.Host) (map[string]string, error) {
+		return nil, failure
+	}
+}
+
 func TestDistributedWriteCanceledByClientStillSavesDetailTimestamp(t *testing.T) {
 	f := newDistributedWriteFixture(t, config.TestConfig())
 	clientGaveUp, cancel := context.WithCancel(f.ctx)
@@ -110,22 +134,15 @@ func TestDistributedWriteCanceledByClientStillSavesDetailTimestamp(t *testing.T)
 
 func TestDistributedWriteAppConfigFailureStillSavesHost(t *testing.T) {
 	f := newDistributedWriteFixture(t, config.TestConfig())
-	appConfigReads := 0
-	f.ds.AppConfigFunc = func(ctx context.Context) (*fleet.AppConfig, error) {
-		appConfigReads++
-		if appConfigReads > 3 {
-			return nil, errors.New("app config unavailable")
-		}
-		return &fleet.AppConfig{}, nil
-	}
+	f.failAppConfigAfterIngestion(errAppConfigUnavailable)
 	results := fleet.OsqueryDistributedQueryResults{
 		hostDetailQueryPrefix + "uptime": uptimeDetailResult[hostDetailQueryPrefix+"uptime"],
 		hostNoPoliciesWildcard:           {},
 	}
 
-	require.ErrorContains(t, f.submit(f.ctx, results), "app config unavailable")
+	err := f.submit(f.ctx, results)
 
-	require.Equal(t, 4, appConfigReads)
+	require.Equal(t, errAppConfigUnavailable, ctxerr.Cause(err))
 	require.NotNil(t, f.saved)
 	require.False(t, f.saved.DetailUpdatedAt.IsZero())
 	require.False(t, f.ds.RecordPolicyQueryExecutionsFuncInvoked)
@@ -133,19 +150,35 @@ func TestDistributedWriteAppConfigFailureStillSavesHost(t *testing.T) {
 
 func TestDistributedWriteLabelQueriesFailureStillSavesHost(t *testing.T) {
 	f := newDistributedWriteFixture(t, config.TestConfig())
-	f.ds.LabelQueriesForHostFunc = func(ctx context.Context, host *fleet.Host) (map[string]string, error) {
-		return nil, errors.New("label queries unavailable")
-	}
+	f.failLabelQueries(errLabelQueriesUnavailable)
 	results := fleet.OsqueryDistributedQueryResults{
 		hostDetailQueryPrefix + "uptime": uptimeDetailResult[hostDetailQueryPrefix+"uptime"],
 		hostLabelQueryPrefix + "7":       {{"1": "1"}},
 	}
 
-	require.ErrorContains(t, f.submit(f.ctx, results), "label queries unavailable")
+	err := f.submit(f.ctx, results)
 
+	require.Equal(t, errLabelQueriesUnavailable, ctxerr.Cause(err))
 	require.NotNil(t, f.saved)
 	require.False(t, f.saved.DetailUpdatedAt.IsZero())
 	require.False(t, f.ds.RecordLabelQueryExecutionsFuncInvoked)
+}
+
+func TestDistributedWriteReportsBothAppConfigAndLabelQueriesFailures(t *testing.T) {
+	f := newDistributedWriteFixture(t, config.TestConfig())
+	f.failAppConfigAfterIngestion(errAppConfigUnavailable)
+	f.failLabelQueries(errLabelQueriesUnavailable)
+	results := fleet.OsqueryDistributedQueryResults{
+		hostDetailQueryPrefix + "uptime": uptimeDetailResult[hostDetailQueryPrefix+"uptime"],
+		hostLabelQueryPrefix + "7":       {{"1": "1"}},
+	}
+
+	err := f.submit(f.ctx, results)
+
+	require.ErrorIs(t, err, errAppConfigUnavailable)
+	require.ErrorIs(t, err, errLabelQueriesUnavailable)
+	require.NotNil(t, f.saved)
+	require.False(t, f.saved.DetailUpdatedAt.IsZero())
 }
 
 func TestDistributedWriteRecordsLabelResults(t *testing.T) {

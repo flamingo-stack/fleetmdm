@@ -39,7 +39,7 @@ Fleet caches each host in Redis (`redis.host_cache_ttl`, 3 minutes by default) a
 
 `SubmitDistributedQueryResults` runs on `context.WithoutCancel(ctx)` with its own deadline (`osquery.distributed_write_ingest_timeout`, default 2 minutes; 0 means none). Context values (host, logging, tracing) are kept. A client that gives up no longer cancels the work: the results are saved and the host is not sent the same queries on its next read. The same pattern already covers `serialUpdateHost` upstream.
 
-The host save writes the whole row as it was read when the request started, so a save that lands late can undo a change made meanwhile (a refetch request, a new node key after a re-enrollment). Upstream has the same window; the deadline bounds it, so do not raise it without need.
+The host save writes the whole row as it was read when the request started, so a save that lands late can undo a change made meanwhile (a refetch request, a new node key after a re-enrollment). Upstream has the same window. Here it is at most the wait for a slot plus the ingestion deadline, 2 minutes 10 seconds by default, so do not raise either without need.
 
 The deadline is checked before each query result and again before the host save. Once it has passed the write is answered `503` and the host is not saved: a partial inventory must not be recorded as a complete one, and osquery keeps the results and sends them again.
 
@@ -47,6 +47,8 @@ A failure to read the app config or the host's label queries after the loop no l
 
 - app config unavailable: policy results are not recorded, and the host is saved without the deferred-save path;
 - label queries unavailable: label results are not recorded.
+
+If both fail, the returned error carries both causes.
 
 ## Concurrency cap
 
@@ -75,7 +77,7 @@ Read at startup; a change needs a pod restart. None is set in the chart: the def
 ## Tests
 
 - `server/service/osquery_test.go`: `TestDistributedReadSkipsUnsavedResend`, `TestDistributedReadDoesNotHoldBackNewHosts` (upstream, ported).
-- `server/service/openframe_distributed_write_test.go`: a write whose client already gave up still saves the detail timestamp; app config and label-query failures save the host and return the error; a write past the deadline is answered 503 and not saved; a write over the cap is ingested once a slot is free, and answered 503 without ingesting when the wait runs out or its client disconnects; a second write of a host that is waiting or ingesting is answered 503 at once; the gate is left after each write.
+- `server/service/openframe_distributed_write_test.go`: a write whose client already gave up still saves the detail timestamp; app config and label-query failures save the host and return the error, both errors if both fail; a write past the deadline is answered 503 and not saved; a write over the cap is ingested once a slot is free, and answered 503 without ingesting when the wait runs out or its client disconnects; a second write of a host that is waiting or ingesting is answered 503 at once; the gate is left after each write.
 - `server/config/config_openframe_test.go`: defaults and env names of the three settings.
 - `server/service/openframe_distributed_read_test.go`: a read that failed, or whose client had gone, does not hold the host back.
 - `server/datastore/mysqlredis/openframe_host_cache_writes_test.go` (needs Redis): a label or policy save drops the cached host; a failed save keeps it.
