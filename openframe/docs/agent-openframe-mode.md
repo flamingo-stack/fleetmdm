@@ -91,15 +91,15 @@ four small, single-responsibility types:
 
 The token file comes in two formats, and the extractor accepts both:
 
-- **Plain** (new agents): the file is exactly a JWT, three base64url parts joined
-  by dots, with no trailing newline. It is used as is and `--openframe-secret` is
-  ignored.
+- **Plain** (new agents): the file is a JWT, three base64url parts joined by
+  dots; trailing whitespace is ignored. It is used as is and `--openframe-secret`
+  is ignored.
 - **Encrypted** (old agents): `base64(12-byte nonce || AES-256-GCM ciphertext || 16-byte tag)`.
   It is decrypted with `--openframe-secret`, or, when the flag is empty or
-  missing, with the public key old agents always passed
+  missing, with the published key old agents always passed
   (`12345678901234567890123456789012`), which the fork carries itself.
 
-Anything that is not exactly a JWT goes through decryption; a failed decrypt is
+Anything that is not a JWT goes through decryption; a failed decrypt is
 an error and never falls back to treating the file as plain.
 
 `--openframe-secret` stays an accepted flag and must never be removed: urfave/cli

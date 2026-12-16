@@ -1,6 +1,7 @@
 package openframe
 
 import (
+	"bytes"
 	"os"
 	"regexp"
 
@@ -35,8 +36,8 @@ func (te *OpenframeTokenExtractor) ExtractToken() (string, error) {
 	te.readErrCount = 0
 
 	// A plain token file holds the JWT itself; anything else is the old encrypted format.
-	if plainJWT.Match(encryptedData) {
-		return string(encryptedData), nil
+	if token := bytes.TrimRight(encryptedData, " \t\r\n"); plainJWT.Match(token) {
+		return string(token), nil
 	}
 
 	decryptedData, err := te.encryptionService.Decrypt(string(encryptedData))

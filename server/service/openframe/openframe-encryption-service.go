@@ -9,7 +9,7 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
-// legacyTokenKey is the public key old agents pass as --openframe-secret to encrypt the token file.
+// legacyTokenKey is a published constant, not a secret: the key old agents pass as --openframe-secret for the encrypted token file.
 const legacyTokenKey = "12345678901234567890123456789012"
 
 type OpenframeEncryptionService struct {

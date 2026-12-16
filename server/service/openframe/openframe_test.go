@@ -171,8 +171,17 @@ func TestExtractTokenFormats(t *testing.T) {
 		require.Equal(t, jwt, token)
 	})
 
-	t.Run("a file that is not exactly a JWT is never used as plain", func(t *testing.T) {
-		for _, contents := range []string{jwt + "\n", " " + jwt, "a.b", "a.b.c.d", "a..c", "a.b.c=", "plain-token"} {
+	t.Run("trailing whitespace after a plain JWT is ignored", func(t *testing.T) {
+		for _, contents := range []string{jwt + "\n", jwt + "\r\n", jwt + " \t\n"} {
+			te := NewOpenframeTokenExtractor(NewOpenframeEncryptionService("wrong-key"), writeTokenFile(t, contents))
+			token, err := te.ExtractToken()
+			require.NoError(t, err, contents)
+			require.Equal(t, jwt, token)
+		}
+	})
+
+	t.Run("a file that is not a JWT is never used as plain", func(t *testing.T) {
+		for _, contents := range []string{" " + jwt, jwt + "\n.", "\n", "a.b", "a.b.c.d", "a..c", "a.b.c=", "plain-token"} {
 			te := NewOpenframeTokenExtractor(NewOpenframeEncryptionService(""), writeTokenFile(t, contents))
 			_, err := te.ExtractToken()
 			require.Error(t, err, contents)
