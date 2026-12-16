@@ -329,7 +329,6 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 		initFatal(errors.New("osquery loggers were nil after initialization"), "initializing osqueryd logging")
 		return
 	}
-	openframeResultTopics := openframeResultLogWriter(config, initFatal) // OPENFRAME(kafka-result-log)
 
 	failingPolicySet := redis_policy_set.NewFailing(redisPool)
 
@@ -524,9 +523,6 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 		&service.OsqueryLogger{
 			Status: osquerydStatusLogger,
 			Result: osquerydResultLogger,
-			// >>> OPENFRAME(kafka-result-log): result logs of queries with a topic — openframe/docs/kafka-result-log.md
-			OpenframeResultTopics: openframeResultTopics,
-			// <<< OPENFRAME(kafka-result-log)
 		},
 		config,
 		mailService,

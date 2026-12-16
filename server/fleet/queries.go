@@ -50,9 +50,6 @@ type QueryPayload struct {
 	// >>> OPENFRAME(managed-queries): let the platform mark the query it owns — openframe/docs/managed-queries.md
 	OpenframeManaged *bool `json:"openframe_managed"`
 	// <<< OPENFRAME(managed-queries)
-	// >>> OPENFRAME(kafka-result-log): Kafka topic that receives this query's result logs — openframe/docs/kafka-result-log.md
-	OpenframeResultTopic *string `json:"openframe_result_topic"`
-	// <<< OPENFRAME(kafka-result-log)
 }
 
 // Query represents a osquery query to run on devices.
@@ -96,9 +93,6 @@ type Query struct {
 	// >>> OPENFRAME(managed-queries): platform-owned query, kept out of the query list endpoints — openframe/docs/managed-queries.md
 	OpenframeManaged bool `json:"openframe_managed" db:"openframe_managed"`
 	// <<< OPENFRAME(managed-queries)
-	// >>> OPENFRAME(kafka-result-log): Kafka topic that receives this query's result logs — openframe/docs/kafka-result-log.md
-	OpenframeResultTopic string `json:"openframe_result_topic" db:"openframe_result_topic"`
-	// <<< OPENFRAME(kafka-result-log)
 	AuthorID *uint `json:"author_id" db:"author_id"`
 	// AuthorName is retrieved with a join to the users table in the MySQL
 	// backend (using AuthorID)
@@ -275,13 +269,6 @@ func (q *QueryPayload) Verify() error {
 			return err
 		}
 	}
-	// >>> OPENFRAME(kafka-result-log): a topic Kafka rejects would block the host's result logs — openframe/docs/kafka-result-log.md
-	if q.OpenframeResultTopic != nil {
-		if err := verifyOpenframeResultTopic(*q.OpenframeResultTopic); err != nil {
-			return err
-		}
-	}
-	// <<< OPENFRAME(kafka-result-log)
 	return verifyQueryLabelScopeMutualExclusion(q.LabelsIncludeAny, q.LabelsIncludeAll)
 }
 

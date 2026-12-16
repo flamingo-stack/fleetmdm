@@ -687,8 +687,11 @@ type KafkaRESTConfig struct {
 	Timeout          int    `json:"timeout" yaml:"timeout"`
 }
 
-// >>> OPENFRAME(kafka-result-log): per-query Kafka result log sink — openframe/docs/kafka-result-log.md
+// >>> OPENFRAME(kafka-result-log): native Kafka log writer — openframe/docs/kafka-result-log.md
 type KafkaConfig struct {
+	StatusTopic      string        `json:"status_topic" yaml:"status_topic"`
+	ResultTopic      string        `json:"result_topic" yaml:"result_topic"`
+	AuditTopic       string        `json:"audit_topic" yaml:"audit_topic"`
 	Brokers          string        `json:"brokers" yaml:"brokers"`
 	Timeout          time.Duration `json:"timeout" yaml:"timeout"`
 	IdempotentWrites bool          `json:"idempotent_writes" yaml:"idempotent_writes"`
@@ -1692,11 +1695,14 @@ func (man Manager) addConfigs() {
 		"Kafka REST proxy content type header (defaults to \"application/vnd.kafka.json.v1+json\"")
 	man.addConfigInt("kafkarest.timeout", 5, "Kafka REST proxy json post timeout")
 
-	// >>> OPENFRAME(kafka-result-log): per-query Kafka result log sink — openframe/docs/kafka-result-log.md
+	// >>> OPENFRAME(kafka-result-log): native Kafka log writer — openframe/docs/kafka-result-log.md
+	man.addConfigString("kafka.status_topic", "", "Kafka topic for status logs")
+	man.addConfigString("kafka.result_topic", "", "Kafka topic for result logs")
+	man.addConfigString("kafka.audit_topic", "", "Kafka topic for audit logs")
 	man.addConfigString("kafka.brokers", "", "Comma-separated Kafka bootstrap brokers (host:port)")
 	man.addConfigDuration("kafka.timeout", 10*time.Second, "Kafka produce timeout; bounds the delivery of every record")
 	man.addConfigBool("kafka.idempotent_writes", false, "Kafka idempotent writes; when on, a record already sent to Kafka is not failed by the timeout")
-	man.addConfigBool("openframe.kafka_result_log.enabled", false, "Publish result logs of queries with an openframe_result_topic to Kafka")
+	man.addConfigBool("openframe.kafka_result_log.enabled", false, "Enable the native Kafka log plugin (osquery log plugin value kafka)")
 	// <<< OPENFRAME(kafka-result-log)
 
 	// NATS
@@ -2076,8 +2082,11 @@ func (man Manager) LoadConfig() FleetConfig {
 			ContentTypeValue: man.getConfigString("kafkarest.content_type_value"),
 			Timeout:          man.getConfigInt("kafkarest.timeout"),
 		},
-		// >>> OPENFRAME(kafka-result-log): per-query Kafka result log sink — openframe/docs/kafka-result-log.md
+		// >>> OPENFRAME(kafka-result-log): native Kafka log writer — openframe/docs/kafka-result-log.md
 		Kafka: KafkaConfig{
+			StatusTopic:      man.getConfigString("kafka.status_topic"),
+			ResultTopic:      man.getConfigString("kafka.result_topic"),
+			AuditTopic:       man.getConfigString("kafka.audit_topic"),
 			Brokers:          man.getConfigString("kafka.brokers"),
 			Timeout:          man.getConfigDuration("kafka.timeout"),
 			IdempotentWrites: man.getConfigBool("kafka.idempotent_writes"),

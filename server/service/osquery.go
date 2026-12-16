@@ -3059,12 +3059,6 @@ func (svc *Service) SubmitResultLogs(ctx context.Context, logs []json.RawMessage
 		filteredLogs = append(filteredLogs, logs[i])
 	}
 
-	// >>> OPENFRAME(kafka-result-log): result logs of queries with a topic also go to Kafka — openframe/docs/kafka-result-log.md
-	if err := svc.writeOpenframeResultLogs(ctx, logs, unmarshaledResults, queriesDBData); err != nil {
-		return err
-	}
-	// <<< OPENFRAME(kafka-result-log)
-
 	if len(filteredLogs) == 0 {
 		return nil
 	}

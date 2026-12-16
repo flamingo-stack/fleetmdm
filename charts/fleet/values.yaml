@@ -319,12 +319,14 @@ osquery:
       statusTopic: ""
       resultTopic: ""
 
-    # >>> OPENFRAME(kafka-result-log): per-query Kafka result log sink — openframe/docs/kafka-result-log.md
+    # >>> OPENFRAME(kafka-result-log): native Kafka log writer — openframe/docs/kafka-result-log.md
     kafka:
       enabled: false
       brokers: "" # comma-separated host:port
       timeout: 10s
       idempotentWrites: false
+      statusTopic: ""
+      resultTopic: ""
     # <<< OPENFRAME(kafka-result-log)
 
 ## Section: database
