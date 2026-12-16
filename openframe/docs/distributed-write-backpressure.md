@@ -2,13 +2,15 @@
 
 ## Overview
 
-A slow `POST /api/osquery/distributed/write` must not turn into a loop that only a restart ends. Three changes keep a slowdown from feeding itself:
+A slow `POST /api/osquery/distributed/write` must not turn into a loop that only a restart ends. Five changes keep a slowdown from feeding itself:
 
 | Change | Slug | Where |
 |---|---|---|
 | A host whose last detail or policy send was not saved is not sent the same queries again for 5 minutes | `detail-resend-backport` | `server/service/osquery.go` (`detailQueriesForHost`, `policyQueriesForHost`, helpers) |
 | A write that has started ingesting finishes even if the client gives up, within its own deadline | `distributed-write-backpressure` | `server/service/osquery.go` (`SubmitDistributedQueryResults`), `server/service/openframe_distributed_write.go` |
 | At most N writes ingest at once; the next one is answered 503 at once | `distributed-write-backpressure` | same, plus `server/service/service.go` and `server/config/config.go` |
+| Queries count as sent only once the read is answered to a client that is still connected | `distributed-write-backpressure` | `server/service/osquery.go` (`GetDistributedQueries`, `recordSend`), `server/service/openframe_distributed_read.go` |
+| Saving label or policy results refreshes the cached host | `distributed-write-backpressure` | `server/datastore/mysqlredis/openframe_host_cache_writes.go` |
 
 ## The loop it breaks
 
@@ -24,6 +26,14 @@ Copied from upstream commit `bf75e98637` ahead of a sync, with one fork change: 
 - When detail or policy queries go out on their interval, Fleet stores the host's timestamp for them in Redis (`distributed_resend:<detail|policy>:<host id>`, 5 minutes). The per-tenant Redis key prefix applies to it like every other key.
 - If the host checks in again before that timestamp moved, the queries are not resent and the host's policy list is not read.
 - Refetches, hosts in setup experience (policies) and hosts enrolled in the last 15 minutes are not held back. If Redis errors, queries are sent as before.
+
+### When a send counts
+
+Upstream records the marker while it is still building the answer. A read that then fails, or whose client has already gone, left the host held back for 5 minutes for queries it never received; in a slowdown that was nearly every host. The fork collects the markers during the read and `recordPendingSends` stores them at the end, only if the read succeeded and the request was not cancelled. An answer lost on its way back after that point still holds the host back, for 5 minutes at most.
+
+## Cached host after label and policy saves
+
+Fleet caches each host in Redis (`redis.host_cache_ttl`, 3 minutes by default) and reads `label_updated_at` and `policy_updated_at` from that copy. Upstream drops the copy when the whole host is saved, not when only label or policy results are. While a host's details were held back nothing refreshed it, so its label queries were sent again on every check-in and their writes filled the concurrency cap. `RecordLabelQueryExecutions` and `RecordPolicyQueryExecutions` now drop the cached host after a successful save.
 
 ## Detached ingestion
 
@@ -62,8 +72,10 @@ Read at startup; a change needs a pod restart. Neither is set in the chart: the 
 - `server/service/osquery_test.go`: `TestDistributedReadSkipsUnsavedResend`, `TestDistributedReadDoesNotHoldBackNewHosts` (upstream, ported).
 - `server/service/openframe_distributed_write_test.go`: a write whose client already gave up still saves the detail timestamp; app config and label-query failures save the host and return the error; a write past the deadline is answered 503 and not saved; a write over the cap, or of a host still being ingested, is answered 503 without ingesting; the gate is left after each write.
 - `server/config/config_openframe_test.go`: defaults and env names of both settings.
+- `server/service/openframe_distributed_read_test.go`: a read that failed, or whose client had gone, does not hold the host back.
+- `server/datastore/mysqlredis/openframe_host_cache_writes_test.go` (needs Redis): a label or policy save drops the cached host; a failed save keeps it.
 
 ## Upstream sync
 
 - `detail-resend-backport`: take upstream's `osquery.go` and `osquery_test.go` and delete the sentinel blocks; re-check that the policy gate and the marker read the same timestamp. Delete `memoryKVStore` from `openframe_distributed_write_test.go` (upstream defines it in `host_one_time_enroll_secrets_test.go`). Delete `changes/54721-detail-resend-backoff` if it conflicts.
-- `distributed-write-backpressure`: keep the blocks in `SubmitDistributedQueryResults`, the two config keys, the `distributedWriteGate` field and its initialisation in `NewService`.
+- `distributed-write-backpressure`: keep the blocks in `SubmitDistributedQueryResults` and `GetDistributedQueries`, the block at the top of `recordSend` (put it back into upstream's version after taking it), `openframe_host_cache_writes.go`, the two config keys, the `distributedWriteGate` field and its initialisation in `NewService`.

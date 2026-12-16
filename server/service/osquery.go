@@ -625,6 +625,11 @@ func (svc *Service) GetDistributedQueries(ctx context.Context) (queries map[stri
 		return nil, nil, 0, newOsqueryError("internal error: missing host from request context")
 	}
 
+	// >>> OPENFRAME(distributed-write-backpressure): hold the sent markers until the read is answered — openframe/docs/distributed-write-backpressure.md
+	requestCtx := ctx
+	ctx, pending := withPendingSends(ctx)
+	// <<< OPENFRAME(distributed-write-backpressure)
+
 	queries = make(map[string]string)
 	discovery = make(map[string]string)
 
@@ -705,6 +710,7 @@ func (svc *Service) GetDistributedQueries(ctx context.Context) (queries map[stri
 		discovery[name] = discoveryQuery
 	}
 
+	svc.recordPendingSends(requestCtx, pending) // OPENFRAME(distributed-write-backpressure): openframe/docs/distributed-write-backpressure.md
 	return queries, discovery, accelerate, nil
 }
 
@@ -911,6 +917,11 @@ func (svc *Service) hasUnsavedSend(ctx context.Context, kind string, hostID uint
 
 // recordSend records that the host was sent its queries of the given kind, for hasUnsavedSend.
 func (svc *Service) recordSend(ctx context.Context, kind string, hostID uint, updatedAt time.Time) {
+	// >>> OPENFRAME(distributed-write-backpressure): recorded by recordPendingSends once the read is answered — openframe/docs/distributed-write-backpressure.md
+	if holdPendingSend(ctx, kind, hostID, updatedAt) {
+		return
+	}
+	// <<< OPENFRAME(distributed-write-backpressure)
 	key, sentAt := sendMarker(kind, hostID, updatedAt)
 	if err := svc.keyValueStore.Set(ctx, key, sentAt, unsavedResendTTL); err != nil {
 		svc.logger.ErrorContext(ctx, "set unsaved resend key", "host_id", hostID, "err", err)
