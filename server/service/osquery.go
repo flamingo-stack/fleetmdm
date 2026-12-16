@@ -768,7 +768,18 @@ func (svc *Service) loadHostDetailQueryConfig(ctx context.Context, host *fleet.H
 // osqueryd to fill in the host details.
 func (svc *Service) detailQueriesForHost(ctx context.Context, host *fleet.Host) (queries map[string]string, discovery map[string]string, err error) {
 	var criticalQueriesOnly bool
-	if !svc.shouldUpdate(host.DetailUpdatedAt, svc.config.Osquery.DetailUpdateInterval, host.ID) && !host.RefetchRequested {
+	// >>> OPENFRAME(detail-resend-backport): upstream fleetdm/fleet#58709 ahead of a sync — openframe/docs/distributed-write-backpressure.md
+	send := host.RefetchRequested || svc.shouldUpdate(host.DetailUpdatedAt, svc.config.Osquery.DetailUpdateInterval, host.ID)
+	if send && !host.RefetchRequested && !svc.newlyEnrolled(host) {
+		unsaved, ok := svc.hasUnsavedSend(ctx, "detail", host.ID, host.DetailUpdatedAt)
+		if unsaved {
+			send = false
+		} else if ok {
+			svc.recordSend(ctx, "detail", host.ID, host.DetailUpdatedAt)
+		}
+	}
+	// <<< OPENFRAME(detail-resend-backport)
+	if !send {
 		// would not return anything, check if critical queries should be returned
 		if host.RefetchCriticalQueriesUntil != nil && host.RefetchCriticalQueriesUntil.After(svc.clock.Now()) {
 			// return only those critical queries
@@ -869,6 +880,49 @@ func (svc *Service) shouldUpdate(lastUpdated time.Time, interval time.Duration, 
 	return lastUpdated.Before(cutoff)
 }
 
+// >>> OPENFRAME(detail-resend-backport): upstream fleetdm/fleet#58709 ahead of a sync — openframe/docs/distributed-write-backpressure.md
+// unsavedResendTTL is how long a host isn't resent its detail or policy queries after a send whose results were never
+// saved (e.g. its distributed/write failed during a database stall), so failed writes don't turn every check-in into a
+// full resend.
+const unsavedResendTTL = 5 * time.Minute
+
+// newlyEnrolled reports whether the host enrolled in the last 15 minutes. Callers skip hasUnsavedSend and recordSend
+// for such hosts, so failed writes in their first minutes don't hold back their detail and policy queries.
+func (svc *Service) newlyEnrolled(host *fleet.Host) bool {
+	return svc.clock.Now().Sub(host.LastEnrolledAt) < 15*time.Minute
+}
+
+// hasUnsavedSend reports whether queries of the given kind were sent to the host within unsavedResendTTL and the
+// host's timestamp for them hasn't moved since, i.e. their results weren't saved. ok is false if there's no store or
+// the read failed; callers then skip recordSend, so a failing Redis isn't hit twice.
+// Refetches don't use it: any write clears refetch_requested, so holding one back could drop it.
+func (svc *Service) hasUnsavedSend(ctx context.Context, kind string, hostID uint, updatedAt time.Time) (unsaved, ok bool) {
+	if svc.keyValueStore == nil {
+		return false, false
+	}
+	key, sentAt := sendMarker(kind, hostID, updatedAt)
+	last, err := svc.keyValueStore.Get(ctx, key)
+	if err != nil {
+		svc.logger.ErrorContext(ctx, "get unsaved resend key", "host_id", hostID, "err", err)
+		return false, false
+	}
+	return last != nil && *last == sentAt, true
+}
+
+// recordSend records that the host was sent its queries of the given kind, for hasUnsavedSend.
+func (svc *Service) recordSend(ctx context.Context, kind string, hostID uint, updatedAt time.Time) {
+	key, sentAt := sendMarker(kind, hostID, updatedAt)
+	if err := svc.keyValueStore.Set(ctx, key, sentAt, unsavedResendTTL); err != nil {
+		svc.logger.ErrorContext(ctx, "set unsaved resend key", "host_id", hostID, "err", err)
+	}
+}
+
+func sendMarker(kind string, hostID uint, updatedAt time.Time) (key, value string) {
+	return fmt.Sprintf("distributed_resend:%s:%d", kind, hostID), strconv.FormatInt(updatedAt.UnixMicro(), 10)
+}
+
+// <<< OPENFRAME(detail-resend-backport)
+
 func (svc *Service) labelQueriesForHost(ctx context.Context, host *fleet.Host) (map[string]string, error) {
 	labelReportedAt := svc.task.GetHostLabelReportedAt(ctx, host)
 	if !svc.shouldUpdate(labelReportedAt, svc.config.Osquery.LabelUpdateInterval, host.ID) && !host.RefetchRequested {
@@ -963,6 +1017,18 @@ func (svc *Service) policyQueriesForHost(ctx context.Context, host *fleet.Host) 
 		// policy timestamp).
 		return policyQueries, false, nil
 	}
+	// >>> OPENFRAME(detail-resend-backport): upstream fleetdm/fleet#58709 ahead of a sync — openframe/docs/distributed-write-backpressure.md
+	// Setup experience can send no policies without saving the timestamp, so it isn't backed off.
+	if !host.RefetchRequested && !svc.newlyEnrolled(host) {
+		unsaved, ok := svc.hasUnsavedSend(ctx, "policy", host.ID, policyReportedAt)
+		if unsaved {
+			return nil, false, nil
+		}
+		if ok {
+			svc.recordSend(ctx, "policy", host.ID, policyReportedAt)
+		}
+	}
+	// <<< OPENFRAME(detail-resend-backport)
 	policyQueries, err = svc.ds.PolicyQueriesForHost(ctx, host)
 	if err != nil {
 		return nil, false, ctxerr.Wrap(ctx, err, "retrieve policy queries")
@@ -1132,6 +1198,16 @@ func (svc *Service) SubmitDistributedQueryResults(
 		return newOsqueryError("internal error: missing host from request context")
 	}
 
+	// >>> OPENFRAME(distributed-write-backpressure): cap concurrent writes, then ingest detached from the client's cancel — openframe/docs/distributed-write-backpressure.md
+	leaveGate, err := svc.distributedWriteGate.enter(host.ID)
+	if err != nil {
+		return err
+	}
+	defer leaveGate()
+	ctx, cancelIngest := detachDistributedWriteContext(ctx, svc.config.Osquery.DistributedWriteIngestTimeout)
+	defer cancelIngest()
+	// <<< OPENFRAME(distributed-write-backpressure)
+
 	detailUpdated := false
 	additionalResults := make(fleet.OsqueryDistributedQueryResults)
 	additionalUpdated := false
@@ -1151,6 +1227,11 @@ func (svc *Service) SubmitDistributedQueryResults(
 
 	var hostWithoutPolicies bool
 	for query, rows := range results {
+		// >>> OPENFRAME(distributed-write-backpressure): stop ingesting once the ingestion deadline has passed — openframe/docs/distributed-write-backpressure.md
+		if err := distributedWriteDeadlineError(ctx); err != nil {
+			return err
+		}
+		// <<< OPENFRAME(distributed-write-backpressure)
 		// When receiving this query in the results, we will update the host's
 		// policy_updated_at column.
 		if query == hostNoPoliciesWildcard {
@@ -1202,9 +1283,26 @@ func (svc *Service) SubmitDistributedQueryResults(
 	// Load AppConfig separately for label/policy processing. detailConfig may be nil
 	// (no detail queries in this check-in) or may have failed to load (soft failure).
 	ac, err := svc.ds.AppConfig(ctx)
+	// >>> OPENFRAME(distributed-write-backpressure): save the host before returning the error, so its details aren't queried again — openframe/docs/distributed-write-backpressure.md
+	var unrecordedResultsErr error
+	deferredSaveHost := false
 	if err != nil {
-		return ctxerr.Wrap(ctx, err, "getting app config")
+		unrecordedResultsErr = ctxerr.Wrap(ctx, err, "getting app config")
+		policyResults = nil
+		hostWithoutPolicies = false
+	} else {
+		deferredSaveHost = ac.ServerSettings.DeferredSaveHost
 	}
+
+	var hostLabelQueries map[string]string
+	if len(labelResults) > 0 {
+		hostLabelQueries, err = svc.ds.LabelQueriesForHost(ctx, host)
+		if err != nil {
+			unrecordedResultsErr = ctxerr.Wrap(ctx, err, "retrieve label queries")
+			labelResults = nil
+		}
+	}
+	// <<< OPENFRAME(distributed-write-backpressure)
 
 	if len(labelResults) > 0 {
 		// Force clear results for labels that do not apply to the host anymore.
@@ -1214,10 +1312,6 @@ func (svc *Service) SubmitDistributedQueryResults(
 		// 2. Host is transferred to another team (all its label/policy membership are cleared).
 		// 3. Fleet receives distributed/write corresponding to (1) which includes the result for
 		//    the label of the old team.
-		hostLabelQueries, err := svc.ds.LabelQueriesForHost(ctx, host)
-		if err != nil {
-			return ctxerr.Wrap(ctx, err, "retrieve label queries")
-		}
 		for labelID := range labelResults {
 			if _, ok := hostLabelQueries[fmt.Sprint(labelID)]; !ok {
 				svc.logger.DebugContext(ctx, "clearing result for inapplicable label", "labelID", labelID, "hostID", host.ID)
@@ -1225,7 +1319,7 @@ func (svc *Service) SubmitDistributedQueryResults(
 			}
 		}
 
-		if err := svc.task.RecordLabelQueryExecutions(ctx, host, labelResults, svc.clock.Now(), ac.ServerSettings.DeferredSaveHost); err != nil {
+		if err := svc.task.RecordLabelQueryExecutions(ctx, host, labelResults, svc.clock.Now(), deferredSaveHost); err != nil { // OPENFRAME(distributed-write-backpressure)
 			logging.WithErr(ctx, err)
 		}
 	}
@@ -1342,6 +1436,12 @@ func (svc *Service) SubmitDistributedQueryResults(
 		}
 	}
 
+	// >>> OPENFRAME(distributed-write-backpressure): a write cut off by the deadline is retried, not saved as complete — openframe/docs/distributed-write-backpressure.md
+	if err := distributedWriteDeadlineError(ctx); err != nil {
+		return err
+	}
+	// <<< OPENFRAME(distributed-write-backpressure)
+
 	if detailUpdated {
 		host.DetailUpdatedAt = svc.clock.Now()
 	}
@@ -1356,7 +1456,7 @@ func (svc *Service) SubmitDistributedQueryResults(
 	}
 
 	if refetchRequested || detailUpdated || refetchCriticalCleared {
-		if ac.ServerSettings.DeferredSaveHost {
+		if deferredSaveHost { // OPENFRAME(distributed-write-backpressure)
 			go svc.serialUpdateHost(ctx, host)
 		} else {
 			if err := svc.ds.UpdateHost(ctx, host); err != nil {
@@ -1380,7 +1480,7 @@ func (svc *Service) SubmitDistributedQueryResults(
 		}
 	}
 
-	return nil
+	return unrecordedResultsErr // OPENFRAME(distributed-write-backpressure)
 }
 
 func processCalendarPolicies(

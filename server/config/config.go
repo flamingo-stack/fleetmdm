@@ -303,6 +303,10 @@ type OsqueryConfig struct {
 	// MaxDistributedWriteBodySize is the equivalent of MaxLogWriteBodySize
 	// for /api/osquery/distributed/write.
 	MaxDistributedWriteBodySize int64 `yaml:"max_distributed_write_body_size"`
+	// >>> OPENFRAME(distributed-write-backpressure): ingestion deadline and concurrency cap for distributed/write — openframe/docs/distributed-write-backpressure.md
+	DistributedWriteIngestTimeout  time.Duration `yaml:"distributed_write_ingest_timeout"`
+	MaxConcurrentDistributedWrites int           `yaml:"max_concurrent_distributed_writes"`
+	// <<< OPENFRAME(distributed-write-backpressure)
 
 	// AllowBodyAuthFallback selects which authentication scheme is in
 	// effect for host-authenticated osquery requests.
@@ -1512,6 +1516,12 @@ func (man Manager) addConfigs() {
 		"Maximum body size for the osquery/log endpoint (e.g. 10MiB, 500KB). 0 means use the built-in default (10MiB). Only applied when osquery.allow_body_auth_fallback is true. In header-auth mode (false) the route is not subject to any body size limit; this value is ignored.")
 	man.addConfigByteSize("osquery.max_distributed_write_body_size", "0",
 		"Maximum body size for the osquery/distributed/write endpoint (e.g. 10MiB, 500KB). 0 means use the built-in default (5MiB). Only applied when osquery.allow_body_auth_fallback is true. In header-auth mode (false) the route is not subject to any body size limit; this value is ignored.")
+	// >>> OPENFRAME(distributed-write-backpressure): register the distributed/write deadline and cap — openframe/docs/distributed-write-backpressure.md
+	man.addConfigDuration("osquery.distributed_write_ingest_timeout", 2*time.Minute,
+		"How long a distributed/write may keep ingesting results after the client gave up. 0 means no deadline.")
+	man.addConfigInt("osquery.max_concurrent_distributed_writes", 10,
+		"Most distributed/write requests ingested at once; further ones are answered 503 at once. 0 means no cap.")
+	// <<< OPENFRAME(distributed-write-backpressure)
 	man.addConfigBool("osquery.allow_body_auth_fallback", true,
 		"Selects how host-authenticated osquery requests are authenticated. When true (default), only body-based node_key is used for authentication. When false, the nodey_key header is required for authentication and the body's node_key is ignored; pre-auth rejects absent/invalid headers before the body is read.")
 
@@ -1991,6 +2001,10 @@ func (man Manager) LoadConfig() FleetConfig {
 			MaxLogWriteBodySize:              man.getConfigByteSize("osquery.max_log_write_body_size"),
 			MaxDistributedWriteBodySize:      man.getConfigByteSize("osquery.max_distributed_write_body_size"),
 			AllowBodyAuthFallback:            man.getConfigBool("osquery.allow_body_auth_fallback"),
+			// >>> OPENFRAME(distributed-write-backpressure): read the distributed/write deadline and cap — openframe/docs/distributed-write-backpressure.md
+			DistributedWriteIngestTimeout:  man.getConfigDuration("osquery.distributed_write_ingest_timeout"),
+			MaxConcurrentDistributedWrites: man.getConfigInt("osquery.max_concurrent_distributed_writes"),
+			// <<< OPENFRAME(distributed-write-backpressure)
 		},
 		Activity: ActivityConfig{
 			EnableAuditLog: man.getConfigBool("activity.enable_audit_log"),

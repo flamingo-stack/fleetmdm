@@ -1,0 +1,69 @@
+# distributed/write back-pressure
+
+## Overview
+
+A slow `POST /api/osquery/distributed/write` must not turn into a loop that only a restart ends. Three changes keep a slowdown from feeding itself:
+
+| Change | Slug | Where |
+|---|---|---|
+| A host whose last detail or policy send was not saved is not sent the same queries again for 5 minutes | `detail-resend-backport` | `server/service/osquery.go` (`detailQueriesForHost`, `policyQueriesForHost`, helpers) |
+| A write that has started ingesting finishes even if the client gives up, within its own deadline | `distributed-write-backpressure` | `server/service/osquery.go` (`SubmitDistributedQueryResults`), `server/service/openframe_distributed_write.go` |
+| At most N writes ingest at once; the next one is answered 503 at once | `distributed-write-backpressure` | same, plus `server/service/service.go` and `server/config/config.go` |
+
+## The loop it breaks
+
+1. A write takes longer than the gateway in front of Fleet waits (30 s on the shared client gateway).
+2. The gateway cancels. Before this change the request context was cancelled with it: the reads that follow ingestion (`getting app config`, `retrieve label queries`) failed on the cancelled context and returned before the host was saved, so `detail_updated_at` did not move.
+3. On its next `distributed/read` the host was due again and got the full detail and policy set.
+4. osquery keeps a failed write and sends it again until one succeeds, so every host re-sent its full inventory, every write was slow, and the next writes timed out too.
+
+## Resend backport (upstream fleetdm/fleet#58709)
+
+Copied from upstream commit `bf75e98637` ahead of a sync, with one fork change: the policy marker uses `svc.task.GetHostPolicyReportedAt` (the timestamp the fork's policy gate reads) instead of `host.PolicyUpdatedAt`. Both are the same while async host processing is off, which it is in every OpenFrame deployment.
+
+- When detail or policy queries go out on their interval, Fleet stores the host's timestamp for them in Redis (`distributed_resend:<detail|policy>:<host id>`, 5 minutes). The per-tenant Redis key prefix applies to it like every other key.
+- If the host checks in again before that timestamp moved, the queries are not resent and the host's policy list is not read.
+- Refetches, hosts in setup experience (policies) and hosts enrolled in the last 15 minutes are not held back. If Redis errors, queries are sent as before.
+
+## Detached ingestion
+
+`SubmitDistributedQueryResults` runs on `context.WithoutCancel(ctx)` with its own deadline (`osquery.distributed_write_ingest_timeout`, default 2 minutes; 0 means none). Context values (host, logging, tracing) are kept. A client that gives up no longer cancels the work: the results are saved and the host is not sent the same queries on its next read. The same pattern already covers `serialUpdateHost` upstream.
+
+The host save writes the whole row as it was read when the request started, so a save that lands late can undo a change made meanwhile (a refetch request, a new node key after a re-enrollment). Upstream has the same window; the deadline bounds it, so do not raise it without need.
+
+The deadline is checked before each query result and again before the host save. Once it has passed the write is answered `503` and the host is not saved: a partial inventory must not be recorded as a complete one, and osquery keeps the results and sends them again.
+
+A failure to read the app config or the host's label queries after the loop no longer skips the host save. The host is saved first, so its details are not queried again, and the error is returned after that, so osquery sends the results again and the unrecorded ones are not lost:
+
+- app config unavailable: policy results are not recorded, and the host is saved without the deferred-save path;
+- label queries unavailable: label results are not recorded.
+
+## Concurrency cap
+
+`osquery.max_concurrent_distributed_writes` (default 10; 0 means no cap) bounds how many writes ingest at once in one Fleet process, across all its tenants. A write over the cap gets `503` with an osquery error body at once. The body is already decoded and the host authenticated by then; what is skipped is the ingestion and its datastore calls.
+
+A host has at most one write ingesting at a time, also with no cap. osquery re-sends a write whose client timed out while the first attempt is still running; that second attempt gets `503` instead of a second slot.
+
+Keep the cap below `FLEET_MYSQL_MAX_OPEN_CONNS`: OpenFrame runs a pool of 20, and `/healthz`, reads and crons share it with the writes.
+
+osquery keeps a rejected write and sends it again after 1 s, 4 s, 9 s and so on (`distributed_tls_max_attempts`, 10 in orbit), then on its next interval.
+
+## Configuration
+
+| Env var | YAML key | Default |
+|---|---|---|
+| `FLEET_OSQUERY_DISTRIBUTED_WRITE_INGEST_TIMEOUT` | `osquery.distributed_write_ingest_timeout` | `2m` |
+| `FLEET_OSQUERY_MAX_CONCURRENT_DISTRIBUTED_WRITES` | `osquery.max_concurrent_distributed_writes` | `10` |
+
+Read at startup; a change needs a pod restart. Neither is set in the chart: the defaults apply.
+
+## Tests
+
+- `server/service/osquery_test.go`: `TestDistributedReadSkipsUnsavedResend`, `TestDistributedReadDoesNotHoldBackNewHosts` (upstream, ported).
+- `server/service/openframe_distributed_write_test.go`: a write whose client already gave up still saves the detail timestamp; app config and label-query failures save the host and return the error; a write past the deadline is answered 503 and not saved; a write over the cap, or of a host still being ingested, is answered 503 without ingesting; the gate is left after each write.
+- `server/config/config_openframe_test.go`: defaults and env names of both settings.
+
+## Upstream sync
+
+- `detail-resend-backport`: take upstream's `osquery.go` and `osquery_test.go` and delete the sentinel blocks; re-check that the policy gate and the marker read the same timestamp. Delete `memoryKVStore` from `openframe_distributed_write_test.go` (upstream defines it in `host_one_time_enroll_secrets_test.go`). Delete `changes/54721-detail-resend-backoff` if it conflicts.
+- `distributed-write-backpressure`: keep the blocks in `SubmitDistributedQueryResults`, the two config keys, the `distributedWriteGate` field and its initialisation in `NewService`.
