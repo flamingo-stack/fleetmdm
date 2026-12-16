@@ -319,6 +319,16 @@ osquery:
       statusTopic: ""
       resultTopic: ""
 
+    # >>> OPENFRAME(kafka-result-log): native Kafka log writer — openframe/docs/kafka-result-log.md
+    kafka:
+      enabled: false
+      brokers: "" # comma-separated host:port
+      timeout: 10s
+      idempotentWrites: false
+      statusTopic: ""
+      resultTopic: ""
+    # <<< OPENFRAME(kafka-result-log)
+
 ## Section: database
 # All of the connection settings for MySQL
 database:
