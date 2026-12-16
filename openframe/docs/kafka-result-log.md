@@ -28,7 +28,7 @@ Kafka client is created and the `kafka.*` keys have no effect. The flag is indep
 | `FLEET_KAFKA_RESULT_TOPIC` | `kafka.result_topic` | — | Topic for result logs. Required when the result plugin is `kafka`. |
 | `FLEET_KAFKA_STATUS_TOPIC` | `kafka.status_topic` | — | Topic for status logs. |
 | `FLEET_KAFKA_AUDIT_TOPIC` | `kafka.audit_topic` | — | Topic for audit logs. |
-| `FLEET_KAFKA_TIMEOUT` | `kafka.timeout` | `10s` | Upper bound for one write: the request context, the record delivery timeout, and half each for the broker produce timeout and the client request overhead. At least `1s`. |
+| `FLEET_KAFKA_TIMEOUT` | `kafka.timeout` | `10s` | Upper bound for one write: the request context, the record delivery timeout, and half each for the broker produce timeout and the client request overhead. At least `1s`: a shorter value fails start-up. |
 | `FLEET_KAFKA_IDEMPOTENT_WRITES` | `kafka.idempotent_writes` | `false` | Idempotent producer. Off: a record already sent to a broker that stops answering fails once the timeout passes, and may be written twice when osquery resends it. On: no duplicates, but such a record waits for the broker however long that takes, and so does the osquery request. |
 
 Helm: `osquery.logging.resultPlugin: kafka`, `osquery.logging.kafka.enabled: true` and

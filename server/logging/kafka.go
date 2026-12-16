@@ -48,6 +48,9 @@ func newKafkaJSONLogger(name string, config KafkaConfig) (fleet.JSONLogger, erro
 	return writer, nil
 }
 
+// A shorter timeout fails every write before a broker can answer.
+const minKafkaTimeout = time.Second
+
 func NewKafkaLogWriter(config KafkaConfig) (*kafkaLogWriter, error) {
 	seeds := splitBrokers(config.Brokers)
 	if len(seeds) == 0 {
@@ -55,6 +58,9 @@ func NewKafkaLogWriter(config KafkaConfig) (*kafkaLogWriter, error) {
 	}
 	if config.Topic == "" {
 		return nil, errors.New("kafka topic missing")
+	}
+	if config.Timeout < minKafkaTimeout {
+		return nil, fmt.Errorf("kafka timeout %s is below the minimum %s", config.Timeout, minKafkaTimeout)
 	}
 
 	options := kafkaClientOptions(seeds, config)

@@ -94,10 +94,11 @@ func TestKafkaLogWriterReturnsErrorWhenKafkaIsDown(t *testing.T) {
 
 func TestKafkaLogWriterFailsInFlightRecordWithinTimeout(t *testing.T) {
 	cluster := newKafkaTestCluster(t)
-	holdKafkaProduceRequests(t, cluster)
 	writer, err := NewKafkaLogWriter(kafkaTestConfig(cluster, 2*time.Second))
 	require.NoError(t, err)
 	t.Cleanup(writer.Close)
+	// Registered after writer.Close, so the held requests are released before the client closes.
+	holdKafkaProduceRequests(t, cluster)
 
 	started := time.Now()
 	err = writer.Write(t.Context(), []json.RawMessage{json.RawMessage(`{"name":"q"}`)})
@@ -160,6 +161,14 @@ func TestNewKafkaLogWriterRequiresBrokersAndTopic(t *testing.T) {
 
 	_, err = NewKafkaLogWriter(KafkaConfig{Brokers: "localhost:9092", Timeout: time.Second})
 	require.ErrorContains(t, err, "kafka topic missing")
+}
+
+func TestNewKafkaLogWriterRejectsTimeoutBelowOneSecond(t *testing.T) {
+	_, err := NewKafkaLogWriter(KafkaConfig{Brokers: "localhost:9092", Topic: kafkaTestTopic})
+	require.ErrorContains(t, err, "kafka timeout 0s is below the minimum 1s")
+
+	_, err = NewKafkaLogWriter(KafkaConfig{Brokers: "localhost:9092", Topic: kafkaTestTopic, Timeout: 500 * time.Millisecond})
+	require.ErrorContains(t, err, "below the minimum")
 }
 
 func TestSplitBrokers(t *testing.T) {
