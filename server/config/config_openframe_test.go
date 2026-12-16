@@ -41,7 +41,8 @@ func TestOpenframeConfigDefaults(t *testing.T) {
 	require.Equal(t, 60*24*time.Hour, cfg.Server.QueryResultsTTL)
 	require.Equal(t, 1*time.Hour, cfg.Server.QueryResultsCleanupInterval)
 	require.Equal(t, 2*time.Minute, cfg.Osquery.DistributedWriteIngestTimeout)
-	require.Equal(t, 10, cfg.Osquery.MaxConcurrentDistributedWrites)
+	require.Equal(t, 20, cfg.Osquery.MaxConcurrentDistributedWrites)
+	require.Equal(t, 10*time.Second, cfg.Osquery.DistributedWriteMaxWait)
 }
 
 func TestOpenframeConfigEnvOverrides(t *testing.T) {
@@ -51,6 +52,7 @@ func TestOpenframeConfigEnvOverrides(t *testing.T) {
 		"FLEET_SERVER_QUERY_RESULTS_CLEANUP_INTERVAL":     "30m",
 		"FLEET_OSQUERY_DISTRIBUTED_WRITE_INGEST_TIMEOUT":  "90s",
 		"FLEET_OSQUERY_MAX_CONCURRENT_DISTRIBUTED_WRITES": "4",
+		"FLEET_OSQUERY_DISTRIBUTED_WRITE_MAX_WAIT":        "3s",
 	})
 
 	require.Equal(t, "tenant-a", cfg.Redis.KeyPrefix)
@@ -58,6 +60,7 @@ func TestOpenframeConfigEnvOverrides(t *testing.T) {
 	require.Equal(t, 30*time.Minute, cfg.Server.QueryResultsCleanupInterval)
 	require.Equal(t, 90*time.Second, cfg.Osquery.DistributedWriteIngestTimeout)
 	require.Equal(t, 4, cfg.Osquery.MaxConcurrentDistributedWrites)
+	require.Equal(t, 3*time.Second, cfg.Osquery.DistributedWriteMaxWait)
 }
 
 func TestOpenframeConfigRejectsRemovedOsquerySchemaRefreshFlags(t *testing.T) {

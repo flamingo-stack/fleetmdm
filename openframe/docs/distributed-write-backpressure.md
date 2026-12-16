@@ -8,7 +8,7 @@ A slow `POST /api/osquery/distributed/write` must not turn into a loop that only
 |---|---|---|
 | A host whose last detail or policy send was not saved is not sent the same queries again for 5 minutes | `detail-resend-backport` | `server/service/osquery.go` (`detailQueriesForHost`, `policyQueriesForHost`, helpers) |
 | A write that has started ingesting finishes even if the client gives up, within its own deadline | `distributed-write-backpressure` | `server/service/osquery.go` (`SubmitDistributedQueryResults`), `server/service/openframe_distributed_write.go` |
-| At most N writes ingest at once; the next one is answered 503 at once | `distributed-write-backpressure` | same, plus `server/service/service.go` and `server/config/config.go` |
+| At most N writes ingest at once; the next one waits briefly for a free slot, then is answered 503 | `distributed-write-backpressure` | same, plus `server/service/service.go` and `server/config/config.go` |
 | Queries count as sent only once the read is answered to a client that is still connected | `distributed-write-backpressure` | `server/service/osquery.go` (`GetDistributedQueries`, `recordSend`), `server/service/openframe_distributed_read.go` |
 | Saving label or policy results refreshes the cached host | `distributed-write-backpressure` | `server/datastore/mysqlredis/openframe_host_cache_writes.go` |
 
@@ -50,11 +50,15 @@ A failure to read the app config or the host's label queries after the loop no l
 
 ## Concurrency cap
 
-`osquery.max_concurrent_distributed_writes` (default 10; 0 means no cap) bounds how many writes ingest at once in one Fleet process, across all its tenants. A write over the cap gets `503` with an osquery error body at once. The body is already decoded and the host authenticated by then; what is skipped is the ingestion and its datastore calls.
+`osquery.max_concurrent_distributed_writes` (default 20; 0 means no cap) bounds how many writes ingest at once in one Fleet process, across all its tenants. A write over the cap waits for a free slot for up to `osquery.distributed_write_max_wait` (default 10 seconds; 0 means no wait), then gets `503` with an osquery error body. It stops waiting when its client disconnects. The body is already decoded and the host authenticated by then; what is delayed or skipped is the ingestion and its datastore calls.
 
-A host has at most one write ingesting at a time, also with no cap. osquery re-sends a write whose client timed out while the first attempt is still running; that second attempt gets `503` instead of a second slot.
+Without the wait, osquery's growing retry pauses left slots idle after a slowdown while the rejected hosts slept, and the last of them were not saved for many minutes.
 
-Keep the cap below `FLEET_MYSQL_MAX_OPEN_CONNS`: OpenFrame runs a pool of 20, and `/healthz`, reads and crons share it with the writes.
+The ingestion deadline starts once the write has its slot. Keep the wait well below the shortest timeout in front of Fleet (30 s), so a write that gets a slot late still has time to be answered.
+
+A host has at most one write waiting or ingesting at a time, also with no cap. osquery re-sends a write whose client timed out while the first attempt is still running; that second attempt gets `503` at once instead of a second slot.
+
+Do not raise the cap above `FLEET_MYSQL_MAX_OPEN_CONNS`: the extra writes only queue for a connection. The default equals OpenFrame's pool of 20. `/healthz`, reads and crons of the same process share that pool, so lower the cap if they starve during a slowdown.
 
 osquery keeps a rejected write and sends it again after 1 s, 4 s, 9 s and so on (`distributed_tls_max_attempts`, 10 in orbit), then on its next interval.
 
@@ -63,19 +67,20 @@ osquery keeps a rejected write and sends it again after 1 s, 4 s, 9 s and so on 
 | Env var | YAML key | Default |
 |---|---|---|
 | `FLEET_OSQUERY_DISTRIBUTED_WRITE_INGEST_TIMEOUT` | `osquery.distributed_write_ingest_timeout` | `2m` |
-| `FLEET_OSQUERY_MAX_CONCURRENT_DISTRIBUTED_WRITES` | `osquery.max_concurrent_distributed_writes` | `10` |
+| `FLEET_OSQUERY_MAX_CONCURRENT_DISTRIBUTED_WRITES` | `osquery.max_concurrent_distributed_writes` | `20` |
+| `FLEET_OSQUERY_DISTRIBUTED_WRITE_MAX_WAIT` | `osquery.distributed_write_max_wait` | `10s` |
 
-Read at startup; a change needs a pod restart. Neither is set in the chart: the defaults apply.
+Read at startup; a change needs a pod restart. None is set in the chart: the defaults apply.
 
 ## Tests
 
 - `server/service/osquery_test.go`: `TestDistributedReadSkipsUnsavedResend`, `TestDistributedReadDoesNotHoldBackNewHosts` (upstream, ported).
-- `server/service/openframe_distributed_write_test.go`: a write whose client already gave up still saves the detail timestamp; app config and label-query failures save the host and return the error; a write past the deadline is answered 503 and not saved; a write over the cap, or of a host still being ingested, is answered 503 without ingesting; the gate is left after each write.
-- `server/config/config_openframe_test.go`: defaults and env names of both settings.
+- `server/service/openframe_distributed_write_test.go`: a write whose client already gave up still saves the detail timestamp; app config and label-query failures save the host and return the error; a write past the deadline is answered 503 and not saved; a write over the cap is ingested once a slot is free, and answered 503 without ingesting when the wait runs out or its client disconnects; a second write of a host that is waiting or ingesting is answered 503 at once; the gate is left after each write.
+- `server/config/config_openframe_test.go`: defaults and env names of the three settings.
 - `server/service/openframe_distributed_read_test.go`: a read that failed, or whose client had gone, does not hold the host back.
 - `server/datastore/mysqlredis/openframe_host_cache_writes_test.go` (needs Redis): a label or policy save drops the cached host; a failed save keeps it.
 
 ## Upstream sync
 
 - `detail-resend-backport`: take upstream's `osquery.go` and `osquery_test.go` and delete the sentinel blocks; re-check that the policy gate and the marker read the same timestamp. Delete `memoryKVStore` from `openframe_distributed_write_test.go` (upstream defines it in `host_one_time_enroll_secrets_test.go`). Delete `changes/54721-detail-resend-backoff` if it conflicts.
-- `distributed-write-backpressure`: keep the blocks in `SubmitDistributedQueryResults` and `GetDistributedQueries`, the block at the top of `recordSend` (put it back into upstream's version after taking it), `openframe_host_cache_writes.go`, the two config keys, the `distributedWriteGate` field and its initialisation in `NewService`.
+- `distributed-write-backpressure`: keep the blocks in `SubmitDistributedQueryResults` and `GetDistributedQueries`, the block at the top of `recordSend` (put it back into upstream's version after taking it), `openframe_host_cache_writes.go`, the three config keys, the `distributedWriteGate` field and its initialisation in `NewService`.

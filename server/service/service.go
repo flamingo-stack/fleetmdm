@@ -207,7 +207,7 @@ func NewService(
 	svc.openframeWSTEPManagers = new(sync.Map)
 	svc.openframeWSTEPGroup = new(singleflight.Group)
 	// <<< OPENFRAME(windows-wstep)
-	svc.distributedWriteGate = newDistributedWriteGate(config.Osquery.MaxConcurrentDistributedWrites) // OPENFRAME(distributed-write-backpressure): openframe/docs/distributed-write-backpressure.md
+	svc.distributedWriteGate = newDistributedWriteGate(config.Osquery.MaxConcurrentDistributedWrites, config.Osquery.DistributedWriteMaxWait) // OPENFRAME(distributed-write-backpressure): openframe/docs/distributed-write-backpressure.md
 	return validationMiddleware{svc, ds, sso}, nil
 }
 

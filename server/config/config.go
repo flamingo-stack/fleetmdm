@@ -306,6 +306,7 @@ type OsqueryConfig struct {
 	// >>> OPENFRAME(distributed-write-backpressure): ingestion deadline and concurrency cap for distributed/write — openframe/docs/distributed-write-backpressure.md
 	DistributedWriteIngestTimeout  time.Duration `yaml:"distributed_write_ingest_timeout"`
 	MaxConcurrentDistributedWrites int           `yaml:"max_concurrent_distributed_writes"`
+	DistributedWriteMaxWait        time.Duration `yaml:"distributed_write_max_wait"`
 	// <<< OPENFRAME(distributed-write-backpressure)
 
 	// AllowBodyAuthFallback selects which authentication scheme is in
@@ -1519,8 +1520,10 @@ func (man Manager) addConfigs() {
 	// >>> OPENFRAME(distributed-write-backpressure): register the distributed/write deadline and cap — openframe/docs/distributed-write-backpressure.md
 	man.addConfigDuration("osquery.distributed_write_ingest_timeout", 2*time.Minute,
 		"How long a distributed/write may keep ingesting results after the client gave up. 0 means no deadline.")
-	man.addConfigInt("osquery.max_concurrent_distributed_writes", 10,
-		"Most distributed/write requests ingested at once; further ones are answered 503 at once. 0 means no cap.")
+	man.addConfigInt("osquery.max_concurrent_distributed_writes", 20,
+		"Most distributed/write requests ingested at once; further ones wait for a free slot. 0 means no cap.")
+	man.addConfigDuration("osquery.distributed_write_max_wait", 10*time.Second,
+		"How long a distributed/write over the cap waits for a free slot before it is answered 503. 0 means it is answered at once.")
 	// <<< OPENFRAME(distributed-write-backpressure)
 	man.addConfigBool("osquery.allow_body_auth_fallback", true,
 		"Selects how host-authenticated osquery requests are authenticated. When true (default), only body-based node_key is used for authentication. When false, the nodey_key header is required for authentication and the body's node_key is ignored; pre-auth rejects absent/invalid headers before the body is read.")
@@ -2004,6 +2007,7 @@ func (man Manager) LoadConfig() FleetConfig {
 			// >>> OPENFRAME(distributed-write-backpressure): read the distributed/write deadline and cap — openframe/docs/distributed-write-backpressure.md
 			DistributedWriteIngestTimeout:  man.getConfigDuration("osquery.distributed_write_ingest_timeout"),
 			MaxConcurrentDistributedWrites: man.getConfigInt("osquery.max_concurrent_distributed_writes"),
+			DistributedWriteMaxWait:        man.getConfigDuration("osquery.distributed_write_max_wait"),
 			// <<< OPENFRAME(distributed-write-backpressure)
 		},
 		Activity: ActivityConfig{

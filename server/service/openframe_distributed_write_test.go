@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/fleetdm/fleet/v4/server/config"
@@ -210,7 +211,7 @@ func TestDistributedWriteOverCapAnswers503(t *testing.T) {
 	cfg := config.TestConfig()
 	cfg.Osquery.MaxConcurrentDistributedWrites = 1
 	f := newDistributedWriteFixture(t, cfg)
-	leave, err := f.svc.distributedWriteGate.enter(f.host.ID + 1)
+	leave, err := f.svc.distributedWriteGate.enter(t.Context(), f.host.ID+1)
 	require.NoError(t, err)
 
 	requireRetryLater(t, f.submit(f.ctx, uptimeDetailResult))
@@ -224,7 +225,7 @@ func TestDistributedWriteOverCapAnswers503(t *testing.T) {
 
 func TestDistributedWriteOfHostStillIngestingAnswers503(t *testing.T) {
 	f := newDistributedWriteFixture(t, config.TestConfig())
-	leave, err := f.svc.distributedWriteGate.enter(f.host.ID)
+	leave, err := f.svc.distributedWriteGate.enter(t.Context(), f.host.ID)
 	require.NoError(t, err)
 
 	requireRetryLater(t, f.submit(f.ctx, uptimeDetailResult))
@@ -243,15 +244,93 @@ func TestDistributedWriteGateIsLeftAfterEachWrite(t *testing.T) {
 	for range 3 {
 		require.NoError(t, f.submit(f.ctx, uptimeDetailResult))
 	}
-	require.Empty(t, f.svc.distributedWriteGate.ingesting)
+	require.Empty(t, f.svc.distributedWriteGate.hosts)
+	require.Empty(t, f.svc.distributedWriteGate.slots)
 }
 
 func TestDistributedWriteGateUncappedWhenZero(t *testing.T) {
-	gate := newDistributedWriteGate(0)
+	gate := newDistributedWriteGate(0, 0)
 	for hostID := range uint(100) {
-		_, err := gate.enter(hostID)
+		leave, err := gate.enter(t.Context(), hostID)
 		require.NoError(t, err)
+		defer leave()
 	}
+}
+
+func TestDistributedWriteOverCapIsIngestedOnceASlotIsFree(t *testing.T) {
+	cfg := config.TestConfig()
+	cfg.Osquery.MaxConcurrentDistributedWrites = 1
+	cfg.Osquery.DistributedWriteMaxWait = time.Minute
+	cfg.Osquery.DistributedWriteIngestTimeout = 500 * time.Millisecond
+	f := newDistributedWriteFixture(t, cfg)
+	leave, err := f.svc.distributedWriteGate.enter(t.Context(), f.host.ID+1)
+	require.NoError(t, err)
+	longerThanIngestTimeout := cfg.Osquery.DistributedWriteIngestTimeout + 100*time.Millisecond
+	slotHeldUntil := time.Now().Add(longerThanIngestTimeout)
+	time.AfterFunc(longerThanIngestTimeout, leave)
+
+	require.NoError(t, f.submit(f.ctx, uptimeDetailResult))
+
+	require.False(t, time.Now().Before(slotHeldUntil))
+	require.NotNil(t, f.saved)
+}
+
+func TestDistributedWriteGateGivesUpAfterMaxWait(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := newDistributedWriteGate(1, 10*time.Second)
+		leave, err := gate.enter(t.Context(), 1)
+		require.NoError(t, err)
+		start := time.Now()
+
+		_, err = gate.enter(t.Context(), 2)
+
+		requireRetryLater(t, err)
+		require.Equal(t, 10*time.Second, time.Since(start))
+		leave()
+		_, err = gate.enter(t.Context(), 2)
+		require.NoError(t, err)
+	})
+}
+
+func TestDistributedWriteGateStopsWaitingForDisconnectedClient(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := newDistributedWriteGate(1, 10*time.Second)
+		leave, err := gate.enter(t.Context(), 1)
+		require.NoError(t, err)
+		client, disconnect := context.WithCancel(t.Context())
+		time.AfterFunc(time.Second, disconnect)
+		start := time.Now()
+
+		_, err = gate.enter(client, 2)
+
+		requireRetryLater(t, err)
+		require.Equal(t, time.Second, time.Since(start))
+		leave()
+		_, err = gate.enter(t.Context(), 2)
+		require.NoError(t, err)
+	})
+}
+
+func TestDistributedWriteGateRejectsSecondWriteOfWaitingHostAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		gate := newDistributedWriteGate(1, 10*time.Second)
+		leave, err := gate.enter(t.Context(), 1)
+		require.NoError(t, err)
+		waited := make(chan error, 1)
+		go func() {
+			_, err := gate.enter(t.Context(), 2)
+			waited <- err
+		}()
+		synctest.Wait()
+		start := time.Now()
+
+		_, err = gate.enter(t.Context(), 2)
+
+		requireRetryLater(t, err)
+		require.Zero(t, time.Since(start))
+		leave()
+		require.NoError(t, <-waited)
+	})
 }
 
 func TestDetachDistributedWriteContext(t *testing.T) {

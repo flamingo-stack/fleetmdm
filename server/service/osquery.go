@@ -1210,7 +1210,7 @@ func (svc *Service) SubmitDistributedQueryResults(
 	}
 
 	// >>> OPENFRAME(distributed-write-backpressure): cap concurrent writes, then ingest detached from the client's cancel — openframe/docs/distributed-write-backpressure.md
-	leaveGate, err := svc.distributedWriteGate.enter(host.ID)
+	leaveGate, err := svc.distributedWriteGate.enter(ctx, host.ID)
 	if err != nil {
 		return err
 	}
