@@ -3,6 +3,7 @@ package openframe
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -10,8 +11,8 @@ func init() {
 	MigrationClient.AddMigration(Up_20261215000001, Down_20261215000001)
 }
 
-// Up_20261215000001 adds `openframe_host_mdm`, one row per Windows host with its tenant team, and fills it from
-// host_mdm and host_disks, so that every host has its last known state before it next reports.
+// Up_20261215000001 adds `openframe_host_mdm`, one row per Windows host with its tenant team, and, where Windows MDM is
+// on, fills it from host_mdm and host_disks, so that every host has its last known state before it next reports.
 //
 // Idempotent.
 func Up_20261215000001(tx *sql.Tx) error {
@@ -33,6 +34,15 @@ CREATE TABLE IF NOT EXISTS openframe_host_mdm (
   KEY idx_openframe_host_mdm_team_id (team_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`); err != nil {
 		return fmt.Errorf("creating openframe_host_mdm: %w", err)
+	}
+	var windowsMDM bool
+	if err := tx.QueryRow(`
+SELECT COALESCE(JSON_EXTRACT(json_value, '$.mdm.windows_enabled_and_configured') = true, false)
+FROM app_config_json WHERE id = 1`).Scan(&windowsMDM); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("reading whether Windows MDM is on: %w", err)
+	}
+	if !windowsMDM {
+		return nil
 	}
 	if _, err := tx.Exec(`
 INSERT INTO openframe_host_mdm (host_id, team_id, mdm_enrolled, mdm_name, is_server, bitlocker_conversion_status, bitlocker_protection_status)

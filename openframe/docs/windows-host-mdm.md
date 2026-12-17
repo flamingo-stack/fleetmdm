@@ -6,7 +6,10 @@ host's team, `host_disks` is rewritten on every detail refresh, and some facts a
 `openframe_host_mdm`, one row per Windows host with its tenant team, written only when a fact changes, so that the
 table can be captured by the CDC connector.
 
-Written only in shared mode; otherwise everything below is upstream's.
+Written only in shared mode with Windows MDM on (`mdm.windows_enabled_and_configured`, which
+`FLEET_OPENFRAME_INSTANCE_WINDOWS_MDM_ENABLED` sets). Otherwise everything below is upstream's: the `mdm_windows` query
+does not read `EditionID`, nothing is written to the table, the enrollment error endpoint and the check-in record
+nothing, and the migration leaves the table empty.
 
 ## The table
 
@@ -26,8 +29,9 @@ Written only in shared mode; otherwise everything below is upstream's.
   same facts adds no binlog event.
 - The fork's writes run after upstream's: a failed upstream write is not followed by them.
 - The host's row is deleted with the host and when a Windows host re-enrolls as another platform.
-- The migration fills a row for every Windows host from `host_mdm` and `host_disks`, so that a host has its last known
-  state before it next reports. `bitlocker_conversion_status` is filled only for a fully encrypted disk: `host_disks`
+- Where the stored app config has Windows MDM on, the migration fills a row for every Windows host from `host_mdm`
+  and `host_disks`, so that a host has its last known state before it next reports. Turned on later, the rows fill as
+  the hosts report. `bitlocker_conversion_status` is filled only for a fully encrypted disk: `host_disks`
   does not tell a disk being encrypted from one that is not.
 - The table holds no key material.
 

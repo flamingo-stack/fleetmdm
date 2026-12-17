@@ -571,6 +571,29 @@ func TestMigrateOpenframeDiskEncryptionKeyProtectorID(t *testing.T) {
 	require.NoError(t, openframemigrations.Down_20261213000001(tx.Tx))
 }
 
+func TestMigrateOpenframeHostMDMWithoutWindowsMDM(t *testing.T) {
+	ds := CreateMySQLDS(t)
+	ctx := t.Context()
+	db := ds.writer(ctx)
+	h := test.NewHost(t, ds, "hm-off", "", "hm-off-key", "hm-off-osq", time.Now())
+	_, err := db.ExecContext(ctx, "UPDATE hosts SET platform = 'windows' WHERE id = ?", h.ID)
+	require.NoError(t, err)
+	require.NoError(t, ds.SetOrUpdateMDMData(ctx, h.ID, false, true, "https://intune.example.com", false, "Intune", "", false))
+	_, err = db.ExecContext(ctx,
+		"UPDATE app_config_json SET json_value = JSON_SET(json_value, '$.mdm.windows_enabled_and_configured', false) WHERE id = 1")
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, "DROP TABLE IF EXISTS openframe_host_mdm")
+	require.NoError(t, err)
+
+	tx, err := db.BeginTxx(ctx, nil)
+	require.NoError(t, err)
+	defer tx.Rollback() //nolint:errcheck
+	require.NoError(t, openframemigrations.Up_20261215000001(tx.Tx))
+	var count int
+	require.NoError(t, tx.GetContext(ctx, &count, "SELECT COUNT(*) FROM openframe_host_mdm"))
+	require.Zero(t, count, "Windows MDM off: the table is created and left empty")
+}
+
 func TestMigrateOpenframeHostMDM(t *testing.T) {
 	ds := CreateMySQLDS(t)
 	ctx := t.Context()
@@ -592,6 +615,9 @@ func TestMigrateOpenframeHostMDM(t *testing.T) {
 	require.NoError(t, ds.SetOrUpdateMDMData(ctx, mac.ID, false, true, "https://fleet.example.com", false, fleet.WellKnownMDMFleet, "", false))
 
 	_, err = db.ExecContext(ctx, "DROP TABLE IF EXISTS openframe_host_mdm")
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx,
+		"UPDATE app_config_json SET json_value = JSON_SET(json_value, '$.mdm.windows_enabled_and_configured', true) WHERE id = 1")
 	require.NoError(t, err)
 	require.NoError(t, ds.MigrateOpenframe(ctx))
 

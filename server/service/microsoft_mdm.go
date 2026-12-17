@@ -3211,7 +3211,7 @@ func (svc *Service) storeWindowsMDMEnrolledDevice(ctx context.Context, userID st
 				}
 			}
 			// >>> OPENFRAME(windows-host-mdm): enrolled here, without waiting for osquery — openframe/docs/windows-host-mdm.md
-			if err := svc.ds.OpenframeSetHostWindowsMDM(ctx, hosts[0].ID, fleet.OpenframeHostWindowsMDM{
+			if err := svc.ds.OpenframeSetHostWindowsMDM(svc.openframeHostWindowsMDMContext(ctx), hosts[0].ID, fleet.OpenframeHostWindowsMDM{
 				Enrolled: true,
 				MDMName:  fleet.WellKnownMDMFleet,
 			}); err != nil {

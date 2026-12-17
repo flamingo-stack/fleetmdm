@@ -3,6 +3,7 @@
 package fleet
 
 import (
+	"context"
 	"net/http"
 	"unicode/utf8"
 )
@@ -55,5 +56,18 @@ type OpenframeOrbitPostWindowsMDMEnrollErrorResponse struct {
 
 func (r OpenframeOrbitPostWindowsMDMEnrollErrorResponse) Error() error { return r.Err }
 func (r OpenframeOrbitPostWindowsMDMEnrollErrorResponse) Status() int  { return http.StatusNoContent }
+
+type openframeHostWindowsMDMCtxKey struct{}
+
+// NewOpenframeHostWindowsMDMContext marks ctx as ingesting a host's report in a Fleet with Windows MDM on, the only
+// case in which OpenFrame keeps the host's MDM and BitLocker facts.
+func NewOpenframeHostWindowsMDMContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, openframeHostWindowsMDMCtxKey{}, true)
+}
+
+func OpenframeHostWindowsMDMFromContext(ctx context.Context) bool {
+	on, _ := ctx.Value(openframeHostWindowsMDMCtxKey{}).(bool)
+	return on
+}
 
 // <<< OPENFRAME(windows-host-mdm)
