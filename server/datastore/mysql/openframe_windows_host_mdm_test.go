@@ -41,10 +41,16 @@ func TestOpenframeHostWindowsMDM(t *testing.T) {
 	h := f.host(t, "hm-a", "uuid-hm-a", f.teamA.ID)
 	mac := f.host(t, "hm-mac", "uuid-hm-mac", f.teamA.ID)
 	f.exec(t, `UPDATE hosts SET platform = 'darwin' WHERE id = ?`, mac.ID)
-	ctx := openframeSharedCtx(t.Context())
+	ctx := fleet.NewOpenframeHostWindowsMDMContext(openframeSharedCtx(t.Context()))
 
 	require.NoError(t, f.ds.OpenframeSetHostWindowsMDM(t.Context(), h.ID, fleet.OpenframeHostWindowsMDM{Enrolled: true}))
 	require.Nil(t, f.hostMDMRow(t, h), "nothing outside shared mode")
+
+	require.NoError(t, f.ds.OpenframeSetHostWindowsMDM(openframeSharedCtx(t.Context()), h.ID, fleet.OpenframeHostWindowsMDM{Enrolled: true}))
+	require.NoError(t, f.ds.OpenframeSetHostBitLocker(openframeSharedCtx(t.Context()), h.ID, fleet.OpenframeHostBitLocker{
+		ConversionStatus: new(fleet.BitLockerConversionStatusFullyEncrypted),
+	}))
+	require.Nil(t, f.hostMDMRow(t, h), "nothing while Windows MDM is off")
 
 	require.NoError(t, f.ds.OpenframeSetHostWindowsMDM(ctx, mac.ID, fleet.OpenframeHostWindowsMDM{Enrolled: true}))
 	require.Nil(t, f.hostMDMRow(t, mac), "only Windows hosts")
@@ -73,7 +79,7 @@ func TestOpenframeHostWindowsMDM(t *testing.T) {
 func TestOpenframeHostWindowsMDMEnrollError(t *testing.T) {
 	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
 	h := f.host(t, "hm-a", "uuid-hm-a", f.teamA.ID)
-	ctx := openframeSharedCtx(t.Context())
+	ctx := fleet.NewOpenframeHostWindowsMDMContext(openframeSharedCtx(t.Context()))
 
 	require.NoError(t, f.ds.OpenframeRecordWindowsMDMEnrollError(ctx, h.ID, "0x80180014"))
 	first := f.hostMDMRow(t, h)
@@ -110,7 +116,7 @@ func TestOpenframeHostWindowsMDMEnrollError(t *testing.T) {
 func TestOpenframeHostBitLocker(t *testing.T) {
 	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
 	h := f.host(t, "hm-a", "uuid-hm-a", f.teamA.ID)
-	ctx := openframeSharedCtx(t.Context())
+	ctx := fleet.NewOpenframeHostWindowsMDMContext(openframeSharedCtx(t.Context()))
 
 	require.NoError(t, f.ds.OpenframeSetHostBitLocker(ctx, h.ID, fleet.OpenframeHostBitLocker{
 		ConversionStatus: new(fleet.BitLockerConversionStatusFullyEncrypted),
@@ -152,7 +158,7 @@ func TestOpenframeHostWindowsMDMCheckIn(t *testing.T) {
 func TestOpenframeHostWindowsMDMFollowsHost(t *testing.T) {
 	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
 	h := f.host(t, "hm-a", "uuid-hm-a", f.teamA.ID)
-	ctx := openframeSharedCtx(t.Context())
+	ctx := fleet.NewOpenframeHostWindowsMDMContext(openframeSharedCtx(t.Context()))
 	require.NoError(t, f.ds.OpenframeSetHostWindowsMDM(ctx, h.ID, fleet.OpenframeHostWindowsMDM{Enrolled: true, MDMName: fleet.WellKnownMDMFleet}))
 
 	require.NoError(t, f.ds.AddHostsToTeam(ctx, fleet.NewAddHostsToTeamParams(&f.teamB.ID, []uint{h.ID})))

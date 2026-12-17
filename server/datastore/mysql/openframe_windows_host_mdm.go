@@ -13,7 +13,7 @@ import (
 const openframeWindowsMDMCheckInMinutes = 15
 
 func (ds *Datastore) OpenframeSetHostWindowsMDM(ctx context.Context, hostID uint, mdm fleet.OpenframeHostWindowsMDM) error {
-	if !openframeSharedMode(ctx) {
+	if !openframeSharedMode(ctx) || !fleet.OpenframeHostWindowsMDMFromContext(ctx) {
 		return nil
 	}
 	if !mdm.Enrolled {
@@ -37,7 +37,7 @@ func (ds *Datastore) OpenframeSetHostWindowsMDM(ctx context.Context, hostID uint
 }
 
 func (ds *Datastore) OpenframeSetHostBitLocker(ctx context.Context, hostID uint, bitLocker fleet.OpenframeHostBitLocker) error {
-	if !openframeSharedMode(ctx) {
+	if !openframeSharedMode(ctx) || !fleet.OpenframeHostWindowsMDMFromContext(ctx) {
 		return nil
 	}
 	_, err := ds.writer(ctx).ExecContext(ctx, `

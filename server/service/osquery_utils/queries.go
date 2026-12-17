@@ -605,7 +605,6 @@ var extraDetailQueries = map[string]DetailQuery{
 		Platforms:        []string{"darwin"},
 		Discovery:        discoveryTable("mdm"),
 	},
-	// >>> OPENFRAME(windows-host-mdm): the query also reads EditionID, which tells Windows Home — openframe/docs/windows-host-mdm.md
 	"mdm_windows": {
 		// we get most of the MDM information for Windows from the
 		// `HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Enrollments\%%`
@@ -658,8 +657,7 @@ var extraDetailQueries = map[string]DetailQuery{
 						e.aad_resource_id,
 						e.discovery_service_url,
 						e.provider_id,
-						i.installation_type,
-						(SELECT data FROM registry WHERE path = 'HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\EditionID' LIMIT 1) AS edition_id
+						i.installation_type
 					FROM installation_info i
 					LEFT JOIN enrollment_info e ON e.upn IS NOT NULL
 			-- coalesce to 'unknown' and keep that state in the list
@@ -676,7 +674,6 @@ var extraDetailQueries = map[string]DetailQuery{
 		DirectIngestFunc: directIngestMDMWindows,
 		Platforms:        []string{"windows"},
 	},
-	// <<< OPENFRAME(windows-host-mdm)
 	"munki_info": {
 		Query:            `select version, errors, warnings from munki_info;`,
 		DirectIngestFunc: directIngestMunkiInfo,
@@ -3672,6 +3669,10 @@ func GetDetailQueries(
 			}
 		}
 	}
+
+	// >>> OPENFRAME(windows-host-mdm): host MDM facts only where Windows MDM is on — openframe/docs/windows-host-mdm.md
+	openframeWithHostWindowsMDM(generatedMap, appConfig)
+	// <<< OPENFRAME(windows-host-mdm)
 
 	if integrations.ConditionalAccessMicrosoft {
 		generatedMap["conditional_access_microsoft_device_id"] = macOSEntraIDDetails

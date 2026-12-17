@@ -9,15 +9,60 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/fleetdm/fleet/v4/server/config"
 	"github.com/fleetdm/fleet/v4/server/fleet"
 	"github.com/fleetdm/fleet/v4/server/mock"
 	"github.com/stretchr/testify/require"
 )
 
-func TestOpenframeMDMWindowsQueryReadsEdition(t *testing.T) {
-	query := extraDetailQueries["mdm_windows"].Query
+func TestOpenframeMDMWindowsQueryReadsEditionOnlyWithWindowsMDM(t *testing.T) {
+	upstream := extraDetailQueries["mdm_windows"].Query
+	require.NotContains(t, upstream, "edition_id")
+
+	off := &fleet.AppConfig{}
+	queries := GetDetailQueries(t.Context(), config.FleetConfig{}, off, nil, Integrations{}, nil)
+	require.Equal(t, upstream, queries["mdm_windows"].Query, "Windows MDM off: the query stays as upstream")
+
+	on := &fleet.AppConfig{}
+	on.MDM.WindowsEnabledAndConfigured = true
+	query := GetDetailQueries(t.Context(), config.FleetConfig{}, on, nil, Integrations{}, nil)["mdm_windows"].Query
 	require.Contains(t, query, `Windows NT\CurrentVersion\EditionID`)
-	require.Contains(t, query, "AS edition_id")
+	require.Equal(t, 1, strings.Count(query, "AS edition_id"))
+	require.Equal(t, strings.Replace(query, openframeMDMWindowsEditionID, openframeMDMWindowsInstallationType, 1), upstream,
+		"only the edition column is added")
+}
+
+func TestOpenframeHostWindowsMDMIngestOnlyWithWindowsMDM(t *testing.T) {
+	var marked []bool
+	ds := new(mock.Store)
+	ds.SetOrUpdateMDMDataFunc = func(ctx context.Context, hostID uint, isServer, enrolled bool, serverURL string, installedFromDep bool, name string, fleetEnrollmentRef string, isPersonalEnrollment bool) error {
+		return nil
+	}
+	ds.SetOrUpdateHostDisksEncryptionFunc = func(ctx context.Context, hostID uint, encrypted bool, bitlockerProtectionStatus *int) error {
+		return nil
+	}
+	ds.OpenframeSetHostWindowsMDMFunc = func(ctx context.Context, hostID uint, mdm fleet.OpenframeHostWindowsMDM) error {
+		marked = append(marked, fleet.OpenframeHostWindowsMDMFromContext(ctx))
+		return nil
+	}
+	ds.OpenframeSetHostBitLockerFunc = func(ctx context.Context, hostID uint, bitLocker fleet.OpenframeHostBitLocker) error {
+		marked = append(marked, fleet.OpenframeHostWindowsMDMFromContext(ctx))
+		return nil
+	}
+	host := &fleet.Host{ID: 1, Platform: "windows"}
+	ingest := func(appConfig *fleet.AppConfig) []bool {
+		marked = nil
+		queries := GetDetailQueries(t.Context(), config.FleetConfig{}, appConfig, nil, Integrations{}, nil)
+		for _, name := range []string{"mdm_windows", "disk_encryption_windows"} {
+			require.NoError(t, queries[name].DirectIngestFunc(t.Context(), slog.New(slog.DiscardHandler), host, ds, nil))
+		}
+		return marked
+	}
+
+	require.Equal(t, []bool{false, false}, ingest(&fleet.AppConfig{}), "Windows MDM off: no host MDM facts")
+	on := &fleet.AppConfig{}
+	on.MDM.WindowsEnabledAndConfigured = true
+	require.Equal(t, []bool{true, true}, ingest(on))
 }
 
 func TestOpenframeDirectIngestMDMWindows(t *testing.T) {

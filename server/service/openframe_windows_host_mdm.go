@@ -24,20 +24,38 @@ func (svc *Service) OpenframeRecordWindowsMDMEnrollError(ctx context.Context, en
 	if !ok {
 		return newOsqueryError("internal error: missing host from request context")
 	}
-	if host.FleetPlatform() != "windows" || enrollError == "" {
+	if host.FleetPlatform() != "windows" || enrollError == "" || !svc.openframeWindowsMDMOn(ctx) {
 		return nil
 	}
 	return svc.ds.OpenframeRecordWindowsMDMEnrollError(ctx, host.ID, enrollError)
 }
 
 func (svc *Service) openframeRecordWindowsMDMCheckIn(ctx context.Context, device *fleet.MDMWindowsEnrolledDevice, state requestAuthState) {
-	if state != RequestAuthStateTrusted {
+	if state != RequestAuthStateTrusted || !svc.openframeWindowsMDMOn(ctx) {
 		return
 	}
 	if err := svc.ds.OpenframeRecordWindowsMDMCheckIn(openframeWindowsMDMPinnedContext(ctx), device.HostUUID); err != nil {
 		svc.logger.WarnContext(ctx, "recording the Windows MDM check-in for OpenFrame", "err", err)
 		ctxerr.Handle(ctx, err)
 	}
+}
+
+// openframeWindowsMDMOn reports whether this Fleet has Windows MDM on; OpenFrame keeps no MDM facts of a host otherwise.
+func (svc *Service) openframeWindowsMDMOn(ctx context.Context) bool {
+	appConfig, err := svc.ds.AppConfig(ctx)
+	if err != nil {
+		svc.logger.WarnContext(ctx, "reading whether Windows MDM is on for OpenFrame's host MDM facts", "err", err)
+		ctxerr.Handle(ctx, err)
+		return false
+	}
+	return appConfig.MDM.WindowsEnabledAndConfigured
+}
+
+func (svc *Service) openframeHostWindowsMDMContext(ctx context.Context) context.Context {
+	if !svc.openframeWindowsMDMOn(ctx) {
+		return ctx
+	}
+	return fleet.NewOpenframeHostWindowsMDMContext(ctx)
 }
 
 // <<< OPENFRAME(windows-host-mdm)
