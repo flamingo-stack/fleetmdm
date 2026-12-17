@@ -23,11 +23,21 @@ func TestOpenframeRecordWindowsMDMEnrollError(t *testing.T) {
 		gotHostID, gotError = hostID, enrollError
 		return nil
 	}
+	windowsMDM := false
+	ds.AppConfigFunc = func(context.Context) (*fleet.AppConfig, error) {
+		appConfig := &fleet.AppConfig{}
+		appConfig.MDM.WindowsEnabledAndConfigured = windowsMDM
+		return appConfig, nil
+	}
 
 	require.Error(t, svc.OpenframeRecordWindowsMDMEnrollError(ctx, "0x80180014"), "no host in the request")
 	require.False(t, ds.OpenframeRecordWindowsMDMEnrollErrorFuncInvoked)
 
 	windows := hostctx.NewContext(ctx, &fleet.Host{ID: 5, Platform: "windows"})
+	require.NoError(t, svc.OpenframeRecordWindowsMDMEnrollError(windows, "0x80180014"))
+	require.False(t, ds.OpenframeRecordWindowsMDMEnrollErrorFuncInvoked, "Windows MDM off: nothing recorded")
+
+	windowsMDM = true
 	require.NoError(t, svc.OpenframeRecordWindowsMDMEnrollError(windows, "0x80180014"))
 	require.EqualValues(t, 5, gotHostID)
 	require.Equal(t, "0x80180014", gotError)
@@ -61,7 +71,9 @@ func TestOpenframeWindowsMDMCheckInPinnedToDeviceTenant(t *testing.T) {
 		return nil
 	}
 	ds.AppConfigFunc = func(context.Context) (*fleet.AppConfig, error) {
-		return &fleet.AppConfig{ServerSettings: fleet.ServerSettings{ServerURL: "https://fleet.example.com"}}, nil
+		appConfig := &fleet.AppConfig{ServerSettings: fleet.ServerSettings{ServerURL: "https://fleet.example.com"}}
+		appConfig.MDM.WindowsEnabledAndConfigured = true
+		return appConfig, nil
 	}
 	ds.MDMWindowsUpdateEnrolledDeviceCredentialsFunc = func(context.Context, string, []byte) error { return nil }
 	ds.MDMWindowsGetPendingCommandsFunc = func(ctx context.Context, enrollmentID uint) (_ []*fleet.MDMWindowsCommand, _ error) { return }
