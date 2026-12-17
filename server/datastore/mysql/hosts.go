@@ -740,6 +740,12 @@ func deleteHosts(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint) error 
 	}
 	// <<< OPENFRAME(mysql-multitenancy)
 
+	// >>> OPENFRAME(windows-mdm-tenant): a host deleted through the API in shared mode drops its Windows MDM enrollment — openframe/docs/mysql-multitenancy-feature.md
+	if err := openframeDeleteHostWindowsEnrollments(ctx, tx, hostIDs); err != nil {
+		return err
+	}
+	// <<< OPENFRAME(windows-mdm-tenant)
+
 	stmt, args, err = sqlx.In(`DELETE FROM hosts WHERE id IN (?)`, hostIDs)
 	if err != nil {
 		return ctxerr.Wrapf(ctx, err, "building delete statement for hosts %v", hostIDs)
