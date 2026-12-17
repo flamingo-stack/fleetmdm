@@ -1,4 +1,4 @@
-// OPENFRAME(redis-key-prefix, query-results-ttl): unit tests for the
+// OPENFRAME(redis-key-prefix, query-results-ttl, distributed-write-backpressure): unit tests for the
 // fork-added config flags — openframe/docs/redis-key-prefix.md,
 // openframe/docs/query-results-ttl-cleanup.md
 //
@@ -40,18 +40,27 @@ func TestOpenframeConfigDefaults(t *testing.T) {
 	require.Empty(t, cfg.Redis.KeyPrefix, "key prefix must default to off (single-tenant Redis)")
 	require.Equal(t, 60*24*time.Hour, cfg.Server.QueryResultsTTL)
 	require.Equal(t, 1*time.Hour, cfg.Server.QueryResultsCleanupInterval)
+	require.Equal(t, 2*time.Minute, cfg.Osquery.DistributedWriteIngestTimeout)
+	require.Equal(t, 20, cfg.Osquery.MaxConcurrentDistributedWrites)
+	require.Equal(t, 10*time.Second, cfg.Osquery.DistributedWriteMaxWait)
 }
 
 func TestOpenframeConfigEnvOverrides(t *testing.T) {
 	cfg := loadTestConfig(t, map[string]string{
-		"FLEET_REDIS_KEY_PREFIX":                      "tenant-a",
-		"FLEET_SERVER_QUERY_RESULTS_TTL":              "24h",
-		"FLEET_SERVER_QUERY_RESULTS_CLEANUP_INTERVAL": "30m",
+		"FLEET_REDIS_KEY_PREFIX":                          "tenant-a",
+		"FLEET_SERVER_QUERY_RESULTS_TTL":                  "24h",
+		"FLEET_SERVER_QUERY_RESULTS_CLEANUP_INTERVAL":     "30m",
+		"FLEET_OSQUERY_DISTRIBUTED_WRITE_INGEST_TIMEOUT":  "90s",
+		"FLEET_OSQUERY_MAX_CONCURRENT_DISTRIBUTED_WRITES": "4",
+		"FLEET_OSQUERY_DISTRIBUTED_WRITE_MAX_WAIT":        "3s",
 	})
 
 	require.Equal(t, "tenant-a", cfg.Redis.KeyPrefix)
 	require.Equal(t, 24*time.Hour, cfg.Server.QueryResultsTTL)
 	require.Equal(t, 30*time.Minute, cfg.Server.QueryResultsCleanupInterval)
+	require.Equal(t, 90*time.Second, cfg.Osquery.DistributedWriteIngestTimeout)
+	require.Equal(t, 4, cfg.Osquery.MaxConcurrentDistributedWrites)
+	require.Equal(t, 3*time.Second, cfg.Osquery.DistributedWriteMaxWait)
 }
 
 func TestOpenframeConfigRejectsRemovedOsquerySchemaRefreshFlags(t *testing.T) {

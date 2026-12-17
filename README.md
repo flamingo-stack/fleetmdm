@@ -94,7 +94,7 @@ The `cmd/fleet` server process exposes the REST API that agents, the web console
 
 This gets a local FleetMDM server running and your first host enrolled, using Docker Compose for backing services and the `make` targets built into this repository.
 
-Minimum requirements: Go (`go.mod` pins `go 1.26.6`), Node.js `^24.10.0` and Yarn `>=1.22.21`, Docker and Docker Compose, and `make`.
+Minimum requirements: Go (`go.mod` pins `go 1.26.12`), Node.js `^24.10.0` and Yarn `>=1.22.21`, Docker and Docker Compose, and `make`.
 
 ```bash
 # 1. Clone the repository

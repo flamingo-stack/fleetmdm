@@ -55,6 +55,14 @@ func buildLoggingConfig(cfg config.FleetConfig) logging.Config {
 			ContentTypeValue: cfg.KafkaREST.ContentTypeValue,
 			Timeout:          cfg.KafkaREST.Timeout,
 		},
+		// >>> OPENFRAME(kafka-result-log): native Kafka log writer — openframe/docs/kafka-result-log.md
+		Kafka: logging.KafkaConfig{
+			Enabled:          cfg.Openframe.KafkaResultLog.Enabled,
+			Brokers:          cfg.Kafka.Brokers,
+			Timeout:          cfg.Kafka.Timeout,
+			IdempotentWrites: cfg.Kafka.IdempotentWrites,
+		},
+		// <<< OPENFRAME(kafka-result-log)
 		Nats: logging.NatsConfig{
 			Server:            cfg.Nats.Server,
 			CredFile:          cfg.Nats.CredFile,
@@ -105,6 +113,7 @@ func initOsqueryLogging(
 	loggingConfig.PubSub.AddAttributes = false // only used by result logs
 	loggingConfig.KafkaREST.Topic = cfg.KafkaREST.StatusTopic
 	loggingConfig.Nats.Subject = cfg.Nats.StatusSubject
+	loggingConfig.Kafka.Topic = cfg.Kafka.StatusTopic // OPENFRAME(kafka-result-log)
 
 	statusLogger, err := logging.NewJSONLogger(ctx, "status", loggingConfig, logger)
 	if err != nil {
@@ -123,6 +132,7 @@ func initOsqueryLogging(
 	loggingConfig.PubSub.AddAttributes = cfg.PubSub.AddAttributes
 	loggingConfig.KafkaREST.Topic = cfg.KafkaREST.ResultTopic
 	loggingConfig.Nats.Subject = cfg.Nats.ResultSubject
+	loggingConfig.Kafka.Topic = cfg.Kafka.ResultTopic // OPENFRAME(kafka-result-log)
 
 	resultLogger, err := logging.NewJSONLogger(ctx, "result", loggingConfig, logger)
 	if err != nil {
@@ -142,6 +152,7 @@ func initOsqueryLogging(
 		loggingConfig.PubSub.AddAttributes = false // only used by result logs
 		loggingConfig.KafkaREST.Topic = cfg.KafkaREST.AuditTopic
 		loggingConfig.Nats.Subject = cfg.Nats.AuditSubject
+		loggingConfig.Kafka.Topic = cfg.Kafka.AuditTopic // OPENFRAME(kafka-result-log)
 
 		auditLogger, err = logging.NewJSONLogger(ctx, "audit", loggingConfig, logger)
 		if err != nil {

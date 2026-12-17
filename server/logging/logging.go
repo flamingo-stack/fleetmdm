@@ -88,6 +88,17 @@ type NatsConfig struct {
 	Timeout time.Duration
 }
 
+// >>> OPENFRAME(kafka-result-log): native Kafka log writer — openframe/docs/kafka-result-log.md
+type KafkaConfig struct {
+	Enabled          bool
+	Brokers          string
+	Topic            string
+	Timeout          time.Duration
+	IdempotentWrites bool
+}
+
+// <<< OPENFRAME(kafka-result-log)
+
 type Config struct {
 	Plugin string
 
@@ -99,9 +110,17 @@ type Config struct {
 	PubSub     PubSubConfig
 	KafkaREST  KafkaRESTConfig
 	Nats       NatsConfig
+	// >>> OPENFRAME(kafka-result-log): native Kafka log writer — openframe/docs/kafka-result-log.md
+	Kafka KafkaConfig
+	// <<< OPENFRAME(kafka-result-log)
 }
 
 func NewJSONLogger(ctx context.Context, name string, config Config, logger *slog.Logger) (fleet.JSONLogger, error) {
+	// >>> OPENFRAME(kafka-result-log): native Kafka log writer, only behind its flag — openframe/docs/kafka-result-log.md
+	if isKafkaPluginEnabled(config) {
+		return newKafkaJSONLogger(name, config.Kafka)
+	}
+	// <<< OPENFRAME(kafka-result-log)
 	switch config.Plugin {
 	case "":
 		// Allow "" to mean filesystem for backwards compatibility
