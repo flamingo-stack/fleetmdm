@@ -42,7 +42,6 @@ func (te *OpenframeTokenExtractor) ExtractToken() (string, error) {
 
 	decryptedData, err := te.encryptionService.Decrypt(string(encryptedData))
 	if err != nil {
-		log.Error().Err(err).Msg("Error decrypting data")
 		return "", err
 	}
 

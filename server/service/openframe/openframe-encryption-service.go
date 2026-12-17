@@ -4,6 +4,7 @@ import (
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/base64"
+	"errors"
 	"fmt"
 
 	"github.com/rs/zerolog/log"
@@ -34,6 +35,11 @@ func (es *OpenframeEncryptionService) Decrypt(data string) ([]byte, error) {
 			log.Error().Err(err).Msg("Error decoding base64 data")
 		}
 		return nil, err
+	}
+
+	// aes.NewCipher also takes 16- and 24-byte keys; meshagent and osquery accept only AES-256.
+	if len(es.encryptionKey) != 32 {
+		return nil, errors.New("openframe secret must be 32 bytes")
 	}
 
 	block, err := aes.NewCipher([]byte(es.encryptionKey))
