@@ -39,21 +39,17 @@ func encryptForTest(t *testing.T, key string, plaintext []byte) string {
 }
 
 func TestDecryptRoundTrip(t *testing.T) {
-	// All three AES key sizes must work: the key comes from deployment config,
-	// not from code, so none of the sizes is "the" supported one.
-	keys := map[string]string{
-		"AES-128": "0123456789abcdef",
-		"AES-192": "0123456789abcdef01234567",
-		"AES-256": aes256Key,
-	}
-	for name, key := range keys {
-		t.Run(name, func(t *testing.T) {
-			es := NewOpenframeEncryptionService(key)
-			payload := encryptForTest(t, key, []byte("the-token"))
-			got, err := es.Decrypt(payload)
-			require.NoError(t, err)
-			require.Equal(t, []byte("the-token"), got)
-		})
+	es := NewOpenframeEncryptionService(aes256Key)
+	got, err := es.Decrypt(encryptForTest(t, aes256Key, []byte("the-token")))
+	require.NoError(t, err)
+	require.Equal(t, []byte("the-token"), got)
+}
+
+func TestDecryptRefusesAES128And192Keys(t *testing.T) {
+	// meshagent and osquery accept only AES-256 keys, so orbit refuses the shorter sizes too.
+	for _, key := range []string{"0123456789abcdef", "0123456789abcdef01234567"} {
+		_, err := NewOpenframeEncryptionService(key).Decrypt(encryptForTest(t, key, []byte("the-token")))
+		require.Error(t, err, key)
 	}
 }
 
@@ -151,6 +147,47 @@ func TestExtractToken(t *testing.T) {
 		te := NewOpenframeTokenExtractor(es, path)
 		_, err := te.ExtractToken()
 		require.Error(t, err)
+	})
+}
+
+func TestExtractTokenFormats(t *testing.T) {
+	const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhZ2VudCJ9.c2lnbmF0dXJlLV8"
+
+	t.Run("plain JWT is used as is, whatever the key", func(t *testing.T) {
+		te := NewOpenframeTokenExtractor(NewOpenframeEncryptionService("wrong-key"), writeTokenFile(t, jwt))
+		token, err := te.ExtractToken()
+		require.NoError(t, err)
+		require.Equal(t, jwt, token)
+	})
+
+	t.Run("old encrypted file decrypts with the built-in key when no key is given", func(t *testing.T) {
+		te := NewOpenframeTokenExtractor(NewOpenframeEncryptionService(""), writeTokenFile(t, encryptForTest(t, legacyTokenKey, []byte(jwt))))
+		token, err := te.ExtractToken()
+		require.NoError(t, err)
+		require.Equal(t, jwt, token)
+	})
+
+	t.Run("old encrypted file with another key fails with the built-in key", func(t *testing.T) {
+		te := NewOpenframeTokenExtractor(NewOpenframeEncryptionService(""), writeTokenFile(t, encryptForTest(t, "abcdefghijklmnopqrstuvwxyz012345", []byte(jwt))))
+		_, err := te.ExtractToken()
+		require.Error(t, err)
+	})
+
+	t.Run("trailing whitespace after a plain JWT is ignored", func(t *testing.T) {
+		for _, contents := range []string{jwt + "\n", jwt + "\r\n", jwt + " \t\n"} {
+			te := NewOpenframeTokenExtractor(NewOpenframeEncryptionService("wrong-key"), writeTokenFile(t, contents))
+			token, err := te.ExtractToken()
+			require.NoError(t, err, contents)
+			require.Equal(t, jwt, token)
+		}
+	})
+
+	t.Run("a file that is not a JWT is never used as plain", func(t *testing.T) {
+		for _, contents := range []string{" " + jwt, jwt + "\n.", "\n", "a.b", "a.b.c.d", "a..c", "a.b.c=", "plain-token"} {
+			te := NewOpenframeTokenExtractor(NewOpenframeEncryptionService(""), writeTokenFile(t, contents))
+			_, err := te.ExtractToken()
+			require.Error(t, err, contents)
+		}
 	})
 }
 
