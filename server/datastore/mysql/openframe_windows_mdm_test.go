@@ -558,4 +558,13 @@ func TestOpenframeDeleteHostKeepsWindowsEnrollment(t *testing.T) {
 		require.Equal(t, 1, enrollments("hw-shared-b"))
 		require.Equal(t, 1, enrollments("hw-shared-none"))
 	})
+
+	t.Run("enrollment the tenant's other host with the same uuid still uses", func(t *testing.T) {
+		stale := f.host(t, "dup-stale", "uuid-dup-del", f.teamA.ID)
+		live := f.host(t, "dup-live", "uuid-dup-del", f.teamA.ID)
+		f.seed(t, "hw-dup", "dev-dup", live.UUID, &f.teamA.ID)
+		require.NoError(t, f.ds.DeleteHost(fleet.NewOpenframeHostDeleteContext(openframePinnedSharedCtx(ctx, f.teamA.ID)), stale.ID))
+		require.Zero(t, f.count(t, `SELECT COUNT(*) FROM hosts WHERE id = ?`, stale.ID))
+		require.Equal(t, 1, enrollments("hw-dup"), "the live duplicate keeps its enrollment")
+	})
 }

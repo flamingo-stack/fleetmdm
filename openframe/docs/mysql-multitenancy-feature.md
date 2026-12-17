@@ -305,7 +305,8 @@ and needing such a shared uuid: the host list's `connected_to_fleet` filter and 
 A host deleted through `DELETE /api/v1/fleet/hosts/{id}` in shared mode also loses its Windows MDM
 enrollment, in the same transaction (`svc.DeleteHost` marks the context with
 `fleet.NewOpenframeHostDeleteContext`; `openframeDeleteHostWindowsEnrollments`): the enrollment of the
-host's tenant with its uuid, or one without a tenant that no other host's uuid holds; its queued
+host's tenant with its uuid that no other host of that tenant holds, or one without a tenant that no
+other host's uuid holds; its queued
 commands and results go with it (foreign keys). Upstream keeps the row and drops it only on the device's
 unenrollment alert (`com.microsoft:mdm.unenrollment.userrequest`), which Windows sends best effort, with
 no retry. A row left by a lost alert still names the device's hardware uuid in that tenant, so a host of

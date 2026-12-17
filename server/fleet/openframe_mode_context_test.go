@@ -26,3 +26,10 @@ func TestIsOpenframeModeContext(t *testing.T) {
 		require.True(t, IsOpenframeModeContext(context.Background()))
 	})
 }
+
+func TestOpenframeHostDeleteContext(t *testing.T) {
+	require.False(t, OpenframeHostDeleteFromContext(context.Background()))
+	require.True(t, OpenframeHostDeleteFromContext(NewOpenframeHostDeleteContext(context.Background())))
+	require.False(t, OpenframeHostDeleteFromContext(NewOpenframeHostTenantChangeContext(context.Background())),
+		"a tenant change is not an API delete")
+}
