@@ -61,8 +61,9 @@ The pattern everywhere: `if teamID, ok := fleet.OpenframeTeamID(ctx); ok { … A
 — a **no-op when unpinned**. On the shared DB this is the real isolation (the Fleet team was only a
 role-authz grouping upstream; here it is a hard boundary regardless of token role). Coverage:
 
-- **hosts** — `ListHosts`/`CountHosts` (in `applyHostFilters`), by-id `Host`/`HostLite`, bulk delete
-  (`filterHostIDsByTeam`), enrollment matcher (`matchHostDuringEnrollment`), `AddHostsToTeam`, and
+- **hosts** — `ListHosts`/`CountHosts` (in `applyHostFilters`), by-id `Host`/`HostLite`, single and
+  bulk delete (`deleteHosts`: `filterHostIDsByTeam`, a foreign id is dropped), enrollment matcher
+  (`matchHostDuringEnrollment`), `AddHostsToTeam`, and
   the minor getters `HostLiteByIdentifier`/`HostLiteByID`, `ListHostsLiteByIDs`, `HostIDsByIdentifier`.
   Deliberately **unfenced**: `HostByUUID` (pre-auth iDevice identity lookup — no pin yet).
 - **policies** — list/count/by-id (`Policy`, `PolicyLite`, `PoliciesByID`), create→pinned, save
@@ -301,6 +302,19 @@ and needing such a shared uuid: the host list's `connected_to_fleet` filter and 
 (`hostMDMSelect`, `labels.go`), the profile summary counts, the orbit config's ESP flags
 (`GetMDMWindowsHostConfigState`) and setup experience lookups by uuid.
 
+A host deleted through `DELETE /api/v1/fleet/hosts/{id}` in shared mode also loses its Windows MDM
+enrollment, in the same transaction (`svc.DeleteHost` marks the context with
+`fleet.NewOpenframeHostDeleteContext`; `openframeDeleteHostWindowsEnrollments`): the enrollment of the
+host's tenant with its uuid that no other host of that tenant holds, or one without a tenant that no
+other host's uuid holds; its queued
+commands and results go with it (foreign keys). Upstream keeps the row and drops it only on the device's
+unenrollment alert (`com.microsoft:mdm.unenrollment.userrequest`), which Windows sends best effort, with
+no retry. A row left by a lost alert still names the device's hardware uuid in that tenant, so a host of
+the tenant that later reports the uuid would be matched to an enrollment no device answers. Delete a
+Windows host this way only after the device has left MDM: a device still enrolled loses its management
+session. Bulk delete, host expiry, the pending DEP host cleanup and a tenant change keep the enrollment
+as upstream: there the device may still be enrolled.
+
 A device moved to another tenant enrolls there once the old tenant deletes its host. Outside shared mode `team_id` stays NULL and every query is upstream's. Shared mode never
 falls back to the server URL, which on a tenant row is the internal address: a tenant without the
 address isn't told to enroll, turning Windows MDM on is refused without it, and an address can be
@@ -368,7 +382,9 @@ fence, host-assignment fence, live-query target fence, teams read fence, app-con
 `EnsureOpenframeTeamID` (incl. secret seeding), delete-global-policies pin, migration pipeline,
 software-title / vulnerability / CVE-detail fences, instance-wide MDM flags through `AppConfig` and
 `SaveAppConfig` in shared mode, Android re-enrollment after a host deletion and the IdP link on a
-tenant change, Apple OTA refused while another tenant holds the device. Shared mode is switched
+tenant change, Apple OTA refused while another tenant holds the device, the Windows MDM enrollment
+removed with a host deleted through the API (`TestOpenframeDeleteHost*WindowsEnrollment`, datastore and
+service). Shared mode is switched
 on per test through an unexported context key (`openframeSharedModeCtxKey`, in the datastore and the
 Android service packages), because `fleet.IsOpenframeSharedMode` is read once per process and the
 MySQL tests run in parallel. Android service tests with the mock datastore cover the cross-tenant

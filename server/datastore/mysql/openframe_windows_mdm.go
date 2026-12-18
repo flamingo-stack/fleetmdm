@@ -306,4 +306,23 @@ func openframeWindowsCommandsStmt(ctx context.Context, stmt string) (string, err
 	return strings.ReplaceAll(stmt, openframeWindowsCommandHostJoin, openframeWindowsCommandHostJoin+fence), nil
 }
 
+func openframeDeleteHostWindowsEnrollments(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint) error {
+	if len(hostIDs) == 0 || !fleet.OpenframeHostDeleteFromContext(ctx) {
+		return nil
+	}
+	stmt, args, err := sqlx.In(`DELETE e FROM mdm_windows_enrollments e
+		JOIN hosts h ON h.uuid = e.host_uuid
+		WHERE h.id IN (?) AND h.platform = 'windows' AND h.uuid <> ''
+		AND (e.team_id = h.team_id OR e.team_id IS NULL)
+		AND NOT EXISTS (SELECT 1 FROM hosts oh WHERE oh.uuid = h.uuid AND oh.id <> h.id
+			AND (e.team_id IS NULL OR oh.team_id = e.team_id))`, hostIDs)
+	if err != nil {
+		return ctxerr.Wrap(ctx, err, "building delete statement for deleted hosts' Windows MDM enrollments")
+	}
+	if _, err := tx.ExecContext(ctx, stmt, args...); err != nil {
+		return ctxerr.Wrap(ctx, err, "deleting deleted hosts' Windows MDM enrollments")
+	}
+	return nil
+}
+
 // <<< OPENFRAME(windows-mdm-tenant)

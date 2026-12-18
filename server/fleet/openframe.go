@@ -136,6 +136,17 @@ func OpenframeHostTenantChangeFromContext(ctx context.Context) bool {
 	return change
 }
 
+type openframeHostDeleteCtxKey struct{}
+
+func NewOpenframeHostDeleteContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, openframeHostDeleteCtxKey{}, true)
+}
+
+func OpenframeHostDeleteFromContext(ctx context.Context) bool {
+	marked, _ := ctx.Value(openframeHostDeleteCtxKey{}).(bool)
+	return marked
+}
+
 // openframeTeamIDFromEnv parses FLEET_OPENFRAME_TEAM_ID exactly once. The team pin is a
 // process-level constant, so the read+parse is cached rather than repeated on every datastore
 // call (OpenframeTeamID is on hot enrollment/query paths). The master multitenancy flag is part

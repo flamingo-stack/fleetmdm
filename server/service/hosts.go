@@ -1135,6 +1135,12 @@ func (svc *Service) DeleteHost(ctx context.Context, id uint) error {
 		return err
 	}
 
+	// >>> OPENFRAME(windows-mdm-tenant): a host deleted through the API in shared mode drops its Windows MDM enrollment — openframe/docs/mysql-multitenancy-feature.md
+	if openframeSharedMode(ctx) {
+		ctx = fleet.NewOpenframeHostDeleteContext(ctx)
+	}
+	// <<< OPENFRAME(windows-mdm-tenant)
+
 	if err := svc.ds.DeleteHost(ctx, id); err != nil {
 		return ctxerr.Wrap(ctx, err, "delete host")
 	}

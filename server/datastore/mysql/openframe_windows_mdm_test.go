@@ -3,6 +3,7 @@ package mysql
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -478,4 +479,92 @@ func TestOpenframeMDMWindowsHostReadsStayInTenant(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f.ds.getMDMCommand(openframePinnedSharedCtx(ctx, f.teamB.ID), f.ds.reader(ctx), cmd.CommandUUID)
 	require.True(t, fleet.IsNotFound(err), "tenant B can't read A's device's command by its uuid")
+}
+
+func TestOpenframeDeleteHostRemovesWindowsEnrollment(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	ctx := t.Context()
+	hostA := f.host(t, "del-a", "uuid-del-a", f.teamA.ID)
+	hostA2 := f.host(t, "del-a2", "uuid-del-a2", f.teamA.ID)
+	hostB := f.host(t, "del-b", "uuid-del-b", f.teamB.ID)
+	f.enroll(t, "hw-del-a", "dev-del-a", hostA.UUID, &f.teamA.ID)
+	f.enroll(t, "hw-del-a2", "dev-del-a2", hostA2.UUID, &f.teamA.ID)
+	f.enroll(t, "hw-del-b", "dev-del-b", hostB.UUID, &f.teamB.ID)
+	enrollmentA := f.enrollmentID(t, "hw-del-a")
+	cmd := &fleet.MDMWindowsCommand{CommandUUID: uuid.NewString(), RawCommand: []byte("<Exec></Exec>"), TargetLocURI: "./test/uri"}
+	require.NoError(t, f.ds.MDMWindowsInsertCommandForHosts(openframePinnedSharedCtx(ctx, f.teamA.ID), []string{hostA.UUID}, cmd))
+	require.Equal(t, 1, f.count(t, `SELECT COUNT(*) FROM windows_mdm_command_queue WHERE enrollment_id = ?`, enrollmentA))
+
+	enrollments := func(hwID string) int {
+		return f.count(t, `SELECT COUNT(*) FROM mdm_windows_enrollments WHERE mdm_hardware_id = ?`, hwID)
+	}
+	hosts := func(h *fleet.Host) int {
+		return f.count(t, `SELECT COUNT(*) FROM hosts WHERE id = ?`, h.ID)
+	}
+	deleteA := fleet.NewOpenframeHostDeleteContext(openframePinnedSharedCtx(ctx, f.teamA.ID))
+
+	_, err := f.ds.HostLite(deleteA, hostB.ID)
+	require.True(t, fleet.IsNotFound(err), "tenant A does not find tenant B's host")
+	require.NoError(t, f.ds.DeleteHost(deleteA, hostB.ID))
+	require.Equal(t, 1, hosts(hostB), "tenant A cannot delete tenant B's host")
+	require.Equal(t, 1, enrollments("hw-del-b"), "tenant B's enrollment stays")
+
+	require.NoError(t, f.ds.DeleteHost(deleteA, hostA.ID))
+	require.Zero(t, hosts(hostA))
+	require.Zero(t, enrollments("hw-del-a"), "the deleted host's enrollment is removed")
+	require.Zero(t, f.count(t, `SELECT COUNT(*) FROM windows_mdm_command_queue WHERE enrollment_id = ?`, enrollmentA),
+		"its queued commands go with it")
+	require.Equal(t, 1, enrollments("hw-del-a2"), "another host's enrollment of the tenant stays")
+	require.Equal(t, 1, enrollments("hw-del-b"), "another tenant's enrollment stays")
+
+	hostLegacy := f.host(t, "del-legacy", "uuid-del-legacy", f.teamA.ID)
+	f.seed(t, "hw-del-legacy", "dev-del-legacy", hostLegacy.UUID, nil)
+	require.NoError(t, f.ds.DeleteHost(deleteA, hostLegacy.ID))
+	require.Zero(t, enrollments("hw-del-legacy"), "an enrollment without a tenant that only the deleted host holds is removed")
+}
+
+func TestOpenframeDeleteHostKeepsWindowsEnrollment(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	ctx := t.Context()
+	enrollments := func(hwID string) int {
+		return f.count(t, `SELECT COUNT(*) FROM mdm_windows_enrollments WHERE mdm_hardware_id = ?`, hwID)
+	}
+
+	cases := []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"pinned shared delete without the API marker", openframePinnedSharedCtx(ctx, f.teamA.ID)},
+		{"tenant change", fleet.NewOpenframeHostTenantChangeContext(openframePinnedSharedCtx(ctx, f.teamA.ID))},
+		{"unpinned, as the host expiry cron", ctx},
+	}
+	for i, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			name := fmt.Sprintf("keep-%d", i)
+			h := f.host(t, name, "uuid-"+name, f.teamA.ID)
+			f.enroll(t, "hw-"+name, "dev-"+name, h.UUID, &f.teamA.ID)
+			require.NoError(t, f.ds.DeleteHost(c.ctx, h.ID))
+			require.Zero(t, f.count(t, `SELECT COUNT(*) FROM hosts WHERE id = ?`, h.ID))
+			require.Equal(t, 1, enrollments("hw-"+name), "the enrollment stays as upstream")
+		})
+	}
+
+	t.Run("enrollment of another tenant or without one that another tenant's host holds", func(t *testing.T) {
+		hostA := f.host(t, "shared-a", "uuid-shared-del", f.teamA.ID)
+		f.host(t, "shared-b", "uuid-shared-del", f.teamB.ID)
+		f.seed(t, "hw-shared-b", "dev-shared-b", "uuid-shared-del", &f.teamB.ID)
+		f.seed(t, "hw-shared-none", "dev-shared-none", "uuid-shared-del", nil)
+		require.NoError(t, f.ds.DeleteHost(fleet.NewOpenframeHostDeleteContext(openframePinnedSharedCtx(ctx, f.teamA.ID)), hostA.ID))
+		require.Equal(t, 1, enrollments("hw-shared-b"))
+		require.Equal(t, 1, enrollments("hw-shared-none"))
+	})
+
+	t.Run("enrollment the tenant's other host with the same uuid still uses", func(t *testing.T) {
+		stale := f.host(t, "dup-stale", "uuid-dup-del", f.teamA.ID)
+		live := f.host(t, "dup-live", "uuid-dup-del", f.teamA.ID)
+		f.seed(t, "hw-dup", "dev-dup", live.UUID, &f.teamA.ID)
+		require.NoError(t, f.ds.DeleteHost(fleet.NewOpenframeHostDeleteContext(openframePinnedSharedCtx(ctx, f.teamA.ID)), stale.ID))
+		require.Zero(t, f.count(t, `SELECT COUNT(*) FROM hosts WHERE id = ?`, stale.ID))
+		require.Equal(t, 1, enrollments("hw-dup"), "the live duplicate keeps its enrollment")
+	})
 }
