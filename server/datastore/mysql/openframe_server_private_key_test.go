@@ -6,17 +6,24 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	openframemigrations "github.com/fleetdm/fleet/v4/server/datastore/mysql/migrations/openframe"
 	"github.com/go-sql-driver/mysql"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
 )
 
 const openframeTestKMSKey = "projects/p/locations/l/keyRings/r/cryptoKeys/k"
+
+var openframeDiscardLogger = slog.New(slog.DiscardHandler)
+
+var _ OpenframeKeyWrapper = (*openframeFakeKeyWrapper)(nil)
 
 type openframeFakeKeyWrapper struct {
 	encrypts   atomic.Int32
@@ -77,7 +84,7 @@ func testOpenframeServerPrivateKeyCreatesAndReloads(t *testing.T, ds *Datastore)
 	db := ds.writer(ctx)
 	wrapper := &openframeFakeKeyWrapper{}
 
-	key, err := OpenframeLoadServerPrivateKey(ctx, db, wrapper, openframeTestKMSKey, openframeFixedKey("first-key-0123456789abcdef0123456789"))
+	key, err := OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, wrapper, openframeTestKMSKey, openframeFixedKey("first-key-0123456789abcdef0123456789"))
 	require.NoError(t, err)
 	require.Equal(t, "first-key-0123456789abcdef0123456789", key)
 	require.EqualValues(t, 1, wrapper.encrypts.Load())
@@ -86,7 +93,7 @@ func testOpenframeServerPrivateKeyCreatesAndReloads(t *testing.T, ds *Datastore)
 		{KMSKeyName: openframeTestKMSKey, WrappedKey: []byte(openframeTestKMSKey + "|first-key-0123456789abcdef0123456789")},
 	}, openframeStoredServerPrivateKeyWraps(t, db))
 
-	key, err = OpenframeLoadServerPrivateKey(ctx, db, wrapper, openframeTestKMSKey, func() (string, error) {
+	key, err = OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, wrapper, openframeTestKMSKey, func() (string, error) {
 		t.Fatal("a stored key must not be regenerated")
 		return "", nil
 	})
@@ -100,11 +107,13 @@ func testOpenframeServerPrivateKeyAnotherKeyAddsItsWrap(t *testing.T, ds *Datast
 	db := ds.writer(ctx)
 	wrapper := &openframeFakeKeyWrapper{}
 
-	_, err := OpenframeLoadServerPrivateKey(ctx, db, wrapper, openframeTestKMSKey, openframeFixedKey("key-a"))
+	_, err := OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, wrapper, openframeTestKMSKey, openframeFixedKey("key-a"))
 	require.NoError(t, err)
 
 	other := "projects/p/locations/l/keyRings/r/cryptoKeys/other"
-	key, err := OpenframeLoadServerPrivateKey(ctx, db, wrapper, other, func() (string, error) {
+	var logs strings.Builder
+	logger := slog.New(slog.NewTextHandler(&logs, nil))
+	key, err := OpenframeLoadServerPrivateKey(ctx, db, logger, wrapper, other, func() (string, error) {
 		t.Fatal("a stored key must not be regenerated for another KMS key")
 		return "", nil
 	})
@@ -114,9 +123,13 @@ func testOpenframeServerPrivateKeyAnotherKeyAddsItsWrap(t *testing.T, ds *Datast
 		{KMSKeyName: openframeTestKMSKey, WrappedKey: []byte(openframeTestKMSKey + "|key-a")},
 		{KMSKeyName: other, WrappedKey: []byte(other + "|key-a")},
 	}, openframeStoredServerPrivateKeyWraps(t, db))
+	require.Contains(t, logs.String(), "level=WARN")
+	require.Contains(t, logs.String(), "kms_key="+other)
+	require.Contains(t, logs.String(), "unwrapped_with="+openframeTestKMSKey)
+	require.NotContains(t, logs.String(), "key-a")
 
 	before := wrapper.encrypts.Load()
-	key, err = OpenframeLoadServerPrivateKey(ctx, db, wrapper, other, openframeFixedKey("key-b"))
+	key, err = OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, wrapper, other, openframeFixedKey("key-b"))
 	require.NoError(t, err)
 	require.Equal(t, "key-a", key)
 	require.Equal(t, before, wrapper.encrypts.Load())
@@ -126,12 +139,12 @@ func testOpenframeServerPrivateKeyAnotherKeyCannotUnwrap(t *testing.T, ds *Datas
 	ctx := t.Context()
 	db := ds.writer(ctx)
 
-	_, err := OpenframeLoadServerPrivateKey(ctx, db, &openframeFakeKeyWrapper{}, openframeTestKMSKey, openframeFixedKey("key-a"))
+	_, err := OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, &openframeFakeKeyWrapper{}, openframeTestKMSKey, openframeFixedKey("key-a"))
 	require.NoError(t, err)
 
 	other := "projects/p/locations/l/keyRings/r/cryptoKeys/other"
 	denied := &openframeFakeKeyWrapper{denied: map[string]bool{openframeTestKMSKey: true}}
-	_, err = OpenframeLoadServerPrivateKey(ctx, db, denied, other, openframeFixedKey("key-b"))
+	_, err = OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, denied, other, openframeFixedKey("key-b"))
 	require.ErrorContains(t, err, "no server private key is wrapped with "+other+" yet")
 	require.ErrorContains(t, err, "permission denied on "+openframeTestKMSKey)
 	require.Zero(t, denied.encrypts.Load())
@@ -142,11 +155,11 @@ func testOpenframeServerPrivateKeyDecryptError(t *testing.T, ds *Datastore) {
 	ctx := t.Context()
 	db := ds.writer(ctx)
 
-	_, err := OpenframeLoadServerPrivateKey(ctx, db, &openframeFakeKeyWrapper{}, openframeTestKMSKey, openframeFixedKey("key-a"))
+	_, err := OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, &openframeFakeKeyWrapper{}, openframeTestKMSKey, openframeFixedKey("key-a"))
 	require.NoError(t, err)
 
 	failing := &openframeFakeKeyWrapper{decryptErr: errors.New("permission denied")}
-	_, err = OpenframeLoadServerPrivateKey(ctx, db, failing, openframeTestKMSKey, openframeFixedKey("key-b"))
+	_, err = OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, failing, openframeTestKMSKey, openframeFixedKey("key-b"))
 	require.ErrorContains(t, err, "permission denied")
 	require.Zero(t, failing.encrypts.Load())
 }
@@ -164,7 +177,7 @@ func testOpenframeServerPrivateKeyRefusesOverEncryptedData(t *testing.T, ds *Dat
 	}
 
 	wrapper := &openframeFakeKeyWrapper{}
-	_, err := OpenframeLoadServerPrivateKey(ctx, db, wrapper, openframeTestKMSKey, openframeFixedKey("key-a"))
+	_, err := OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, wrapper, openframeTestKMSKey, openframeFixedKey("key-a"))
 	require.ErrorContains(t, err, "mdm_config_assets, secret_variables already hold data encrypted with another key")
 	require.Zero(t, wrapper.encrypts.Load())
 
@@ -182,7 +195,7 @@ func testOpenframeServerPrivateKeyConcurrentStartsAgree(t *testing.T, ds *Datast
 	var wg sync.WaitGroup
 	for i := range servers {
 		wg.Go(func() {
-			keys[i], errs[i] = OpenframeLoadServerPrivateKey(ctx, db, wrapper, openframeTestKMSKey,
+			keys[i], errs[i] = OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, wrapper, openframeTestKMSKey,
 				openframeFixedKey(fmt.Sprintf("candidate-%d-0123456789abcdef0123456789", i)))
 		})
 	}
@@ -206,7 +219,7 @@ func testOpenframeServerPrivateKeyConcurrentClustersAgree(t *testing.T, ds *Data
 	var wg sync.WaitGroup
 	for i := range clusters {
 		wg.Go(func() {
-			keys[i], errs[i] = OpenframeLoadServerPrivateKey(ctx, db, wrapper,
+			keys[i], errs[i] = OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, wrapper,
 				fmt.Sprintf("projects/p/locations/l/keyRings/r/cryptoKeys/cluster-%d", i),
 				openframeFixedKey(fmt.Sprintf("candidate-%d-0123456789abcdef0123456789", i)))
 		})
@@ -240,7 +253,7 @@ func TestOpenframeLoadServerPrivateKeyMissingTable(t *testing.T) {
 	mock.ExpectQuery("SELECT kms_key_name, wrapped_key FROM openframe_server_private_key_wraps").
 		WillReturnError(&mysql.MySQLError{Number: 1146, Message: "Table 'fleet.openframe_server_private_key_wraps' doesn't exist"})
 
-	_, err = OpenframeLoadServerPrivateKey(t.Context(), db, &openframeFakeKeyWrapper{}, openframeTestKMSKey, openframeFixedKey("key"))
+	_, err = OpenframeLoadServerPrivateKey(t.Context(), db, openframeDiscardLogger, &openframeFakeKeyWrapper{}, openframeTestKMSKey, openframeFixedKey("key"))
 	require.ErrorContains(t, err, "run fleet prepare db first")
 	require.NoError(t, mock.ExpectationsWereMet())
 }
@@ -292,7 +305,12 @@ func TestMigrateOpenframeServerPrivateKeyWrapsTable(t *testing.T) {
 	require.Equal(t, fromSchema, showCreate())
 	require.Equal(t, []openframeServerPrivateKeyRow{{KMSKeyName: "k", WrappedKey: []byte("w")}}, openframeStoredServerPrivateKeyWraps(t, db))
 
-	require.NoError(t, ds.MigrateOpenframe(ctx))
+	for range 2 {
+		tx, err := db.BeginTx(ctx, nil)
+		require.NoError(t, err)
+		require.NoError(t, openframemigrations.Up_20261220000001(tx))
+		require.NoError(t, tx.Commit())
+	}
 	require.Len(t, openframeStoredServerPrivateKeyWraps(t, db), 1)
 
 	_, err = db.ExecContext(ctx, `DELETE FROM openframe_server_private_key`)

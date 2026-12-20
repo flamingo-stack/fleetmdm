@@ -45,7 +45,7 @@ func openframeServerPrivateKeyFromKMS(
 	defer conns.Primary.Close()
 
 	wrapper := openframeCloudKMS{svc: svc, maxElapsed: time.Minute}
-	key, err := mysql.OpenframeLoadServerPrivateKey(ctx, conns.Primary, wrapper, cfg.Server.PrivateKeyKMSKey, openframeNewServerPrivateKey)
+	key, err := mysql.OpenframeLoadServerPrivateKey(ctx, conns.Primary, logger, wrapper, cfg.Server.PrivateKeyKMSKey, openframeNewServerPrivateKey)
 	if err != nil {
 		initFatal(err, "load server private key through Cloud KMS")
 		return ""

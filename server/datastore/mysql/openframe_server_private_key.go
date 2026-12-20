@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/fleetdm/fleet/v4/server/contexts/ctxerr"
@@ -45,6 +46,7 @@ type openframeServerPrivateKeyRow struct {
 func OpenframeLoadServerPrivateKey(
 	ctx context.Context,
 	db *sqlx.DB,
+	logger *slog.Logger,
 	wrapper OpenframeKeyWrapper,
 	kmsKeyName string,
 	newKey func() (string, error),
@@ -67,12 +69,13 @@ func OpenframeLoadServerPrivateKey(
 	}
 	defer openframeUnlockServerPrivateKey(ctx, conn)
 
-	return openframeLoadServerPrivateKeyLocked(ctx, conn, wrapper, kmsKeyName, newKey)
+	return openframeLoadServerPrivateKeyLocked(ctx, conn, logger, wrapper, kmsKeyName, newKey)
 }
 
 func openframeLoadServerPrivateKeyLocked(
 	ctx context.Context,
 	conn *sqlx.Conn,
+	logger *slog.Logger,
 	wrapper OpenframeKeyWrapper,
 	kmsKeyName string,
 	newKey func() (string, error),
@@ -85,9 +88,9 @@ func openframeLoadServerPrivateKeyLocked(
 		return openframeUnwrapServerPrivateKey(ctx, wrapper, row)
 	}
 
-	var key string
+	var key, source string
 	if len(rows) > 0 {
-		key, err = openframeUnwrapAnyServerPrivateKey(ctx, wrapper, kmsKeyName, rows)
+		key, source, err = openframeUnwrapAnyServerPrivateKey(ctx, wrapper, kmsKeyName, rows)
 		if err != nil {
 			return "", err
 		}
@@ -107,6 +110,12 @@ func openframeLoadServerPrivateKeyLocked(
 		kmsKeyName, wrapped,
 	); err != nil {
 		return "", ctxerr.Wrap(ctx, err, "storing wrapped server private key")
+	}
+	if source != "" {
+		logger.WarnContext(ctx, "server private key wrapped with a new Cloud KMS key",
+			"kms_key", kmsKeyName, "unwrapped_with", source, "wraps", len(rows)+1)
+	} else {
+		logger.InfoContext(ctx, "new server private key generated and wrapped with Cloud KMS", "kms_key", kmsKeyName)
 	}
 	return key, nil
 }
@@ -132,16 +141,16 @@ func openframeUnwrapAnyServerPrivateKey(
 	wrapper OpenframeKeyWrapper,
 	kmsKeyName string,
 	rows []openframeServerPrivateKeyRow,
-) (string, error) {
+) (string, string, error) {
 	errs := make([]error, 0, len(rows))
 	for i := range rows {
 		key, err := wrapper.Decrypt(ctx, rows[i].KMSKeyName, rows[i].WrappedKey)
 		if err == nil {
-			return string(key), nil
+			return string(key), rows[i].KMSKeyName, nil
 		}
 		errs = append(errs, ctxerr.Wrap(ctx, err, rows[i].KMSKeyName))
 	}
-	return "", ctxerr.Wrapf(ctx, errors.Join(errs...),
+	return "", "", ctxerr.Wrapf(ctx, errors.Join(errs...),
 		"no server private key is wrapped with %s yet, and none of the stored wraps could be unwrapped to add it", kmsKeyName)
 }
 

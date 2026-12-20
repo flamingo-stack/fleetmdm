@@ -26,7 +26,8 @@ holding the same server private key wrapped with that key.
   `config.Server.PrivateKey`.
 - **Rows, but none for the configured key:** Fleet takes the MySQL lock `openframe_server_private_key`,
   unwraps the first stored wrap it can decrypt, wraps the key with the configured key and stores that
-  row. If it can decrypt none, it refuses to start and names each key it tried.
+  row, and logs a warning with both key names, so that a mistyped key name shows up in the log. If it
+  can decrypt none, it refuses to start and names each key it tried.
 - **No rows:** under the same lock, if any table above already holds rows, Fleet refuses to start,
   because those rows are encrypted with another key. Otherwise it generates 32 random bytes (base64,
   like `openssl rand -base64 32`), wraps them with the configured key and stores the row. Servers and
