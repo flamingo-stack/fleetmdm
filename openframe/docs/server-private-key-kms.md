@@ -18,23 +18,37 @@ Fleet service account needs `roles/cloudkms.cryptoKeyEncrypterDecrypter` on that
 
 ## Boot
 
-Before the datastore is created, `fleet serve` opens a short MySQL connection and reads the single
-row of `openframe_server_private_key` (fork migration `20261116000001`):
+Before the datastore is created, `fleet serve` opens a short MySQL connection and reads
+`openframe_server_private_key_wraps` (fork migration `20261220000001`): one row per Cloud KMS key, each
+holding the same server private key wrapped with that key.
 
-- **Row exists:** its `kms_key_name` must equal the configured key, then Cloud KMS decrypts
-  `wrapped_key` and the result becomes `config.Server.PrivateKey`.
-- **No row:** if any table above already holds rows, Fleet refuses to start, because those rows are
-  encrypted with another key. Otherwise it generates 32 random bytes (base64, like
-  `openssl rand -base64 32`), encrypts them with Cloud KMS, `INSERT IGNORE`s the row and reads it
-  back. Servers starting together all end up with the row of the first insert.
+- **A row for the configured key:** Cloud KMS decrypts its `wrapped_key` and the result becomes
+  `config.Server.PrivateKey`.
+- **Rows, but none for the configured key:** Fleet takes the MySQL lock `openframe_server_private_key`,
+  unwraps the first stored wrap it can decrypt, wraps the key with the configured key and stores that
+  row. If it can decrypt none, it refuses to start and names each key it tried.
+- **No rows:** under the same lock, if any table above already holds rows, Fleet refuses to start,
+  because those rows are encrypted with another key. Otherwise it generates 32 random bytes (base64,
+  like `openssl rand -base64 32`), wraps them with the configured key and stores the row. Servers and
+  clusters starting together wait for the lock, so they all end up with the key of the first one.
 - **No table:** Fleet refuses to start and asks for `fleet prepare db`.
+
+Migration `20261220000001` copies the row of the earlier single-row table `openframe_server_private_key`
+(migration `20261116000001`) into the new table. Fleet no longer reads or writes the old table.
 
 Cloud KMS calls carry CRC32C checksums and a fixed additional authenticated data string, and are
 retried for up to a minute; 400, 401, 403, 404 and 412 answers fail at once. The key is never logged.
 
 ## Operations
 
-- Every Fleet cluster on one MySQL database must use the same KMS key.
+- Fleet clusters on one MySQL database may use one KMS key each. A cluster whose key has no row yet
+  needs `roles/cloudkms.cryptoKeyDecrypter` on a key that already has one, for its first start only,
+  as well as `roles/cloudkms.cryptoKeyEncrypterDecrypter` on its own key. Once its row exists, the
+  decrypt grant on the other key can be removed.
+- Every wrap protects the same key: anyone who can decrypt any stored wrap can read the secrets of
+  every cluster on the database.
+- Deleting a cluster's row is safe while another row remains; the cluster adds it again on its next
+  start, through the same decrypt grant.
 - Rotating the KMS key (new primary version) is safe: the ciphertext names its version. Never
   disable or destroy a version that wrapped the stored key, or Fleet cannot start and the stored
   secrets are lost.
