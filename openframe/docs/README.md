@@ -53,6 +53,7 @@ The agent has its own switch, `--openframe-mode` / `ORBIT_OPENFRAME_MODE`.
 | [windows-disk-encryption.md](windows-disk-encryption.md) | BitLocker required per Windows host on Fleet Free (`POST`/`DELETE`/`PUT /disk_encryption/hosts`): the fleetd notification, the key and the status follow the host, not its team; archived keys are never looked up by serial. |
 | [windows-host-mdm.md](windows-host-mdm.md) | `openframe_host_mdm`: MDM enrollment, edition, enrollment error, BitLocker state and last MDM check-in of every Windows host, with its team, written only on change for the CDC connector; `POST /api/fleet/orbit/windows_mdm_enroll_error`. |
 | [windows-lock.md](windows-lock.md) | `POST /hosts/{id}/lock` locks Windows hosts on Fleet Free with BitLocker: forced recovery and a restart, with an optional message on the recovery screen; refused without a recovery key Fleet can decrypt and finds on the drive, and for a second concurrent lock; a startup task on the PC and the unlock script Fleet queues when the PC checks in restore the TPM protector; only Fleet's own scripts in OpenFrame mode; `completed_lock`, `failed_lock` and `failed_unlock` activities. |
+| [software-windows-details.md](software-windows-details.md) | Windows installation metadata and per-host software CDC signals. |
 
 ## Agent-side (orbit / fleetd)
 

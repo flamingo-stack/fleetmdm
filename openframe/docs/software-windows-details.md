@@ -56,3 +56,19 @@ Every field is omitted when it is empty.
   next software change.
 - The reads go through the existing fenced title and host software queries; the join adds no rows of other teams.
 - `make dump-test-schema` drops the table from `schema.sql`. Put it back.
+
+## Host software change notifications
+
+The OpenFrame migration `20261223000001` adds nullable `host_updates.software_changed_at` with microsecond precision.
+It seeds missing rows for hosts with installed software. Initial capture must read all marker rows, including NULL
+timestamps. Run the migration before deploying Fleet writers. Older binaries ignore the new column.
+
+An inventory transaction that inserts or deletes host links advances the marker once, including when the last
+installation disappears. A Windows report advances the same marker once if any detail changed across its batches.
+A version upgrade can cause two commits. A client reading the signal should fetch current inventory for the host.
+The signal carries no per-install delta. Failed transactions roll back the marker along with the changes.
+
+The timestamp advances by at least one microsecond under the row lock. Fleet still tracks launch times in
+`software_updated_at`. Only inventory reports update that public field. Exclude it and skip unchanged updates
+on the CDC connector to suppress launches. Switch capture only after all writers have upgraded, use GTIDs
+and full row images, and verify a full reconciliation on cutover and rollback.
