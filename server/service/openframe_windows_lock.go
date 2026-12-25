@@ -218,6 +218,14 @@ function Restore-RecoveryMessage($state) {
     }
 }
 
+function Set-TpmProtectorPending {
+    Set-ItemProperty -Path $stateKey -Name Unlocked -Value 1 -Type DWord
+    foreach ($name in 'MessageSet', 'PreviousRecoveryKeyMessageSource', 'PreviousRecoveryKeyMessage') {
+        Remove-ItemProperty -Path $stateKey -Name $name -ErrorAction SilentlyContinue
+    }
+    Remove-Item -Path "HKLM:\$bootKeyPath" -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 function Remove-LockState {
     Remove-Item -Path $stateKey -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path "HKLM:\$bootKeyPath" -Recurse -Force -ErrorAction SilentlyContinue
@@ -253,10 +261,7 @@ if ($state.HadTpm -eq 1) {
 
 Restore-RecoveryMessage $state
 if ($null -ne $tpmError) {
-    Set-ItemProperty -Path $stateKey -Name Unlocked -Value 1 -Type DWord
-    foreach ($name in 'MessageSet', 'PreviousRecoveryKeyMessageSource', 'PreviousRecoveryKeyMessage') {
-        Remove-ItemProperty -Path $stateKey -Name $name -ErrorAction SilentlyContinue
-    }
+    Set-TpmProtectorPending
     Write-Output "Unlocked: the PC started with its recovery key. Its TPM protector couldn't be added back, so every start asks for the key; the next start tries again: $tpmError"
     exit 0
 }
@@ -308,6 +313,11 @@ if (@($tpm | Where-Object { "$($_.KeyProtectorType)" -ne 'Tpm' }).Count -gt 0) {
 }
 
 $state = Get-ItemProperty -Path $stateKey -ErrorAction SilentlyContinue
+$tpmPending = $null -ne $state -and $state.Unlocked -eq 1 -and $tpm.Count -eq 0
+function Undo-Lock {
+    Restore-RecoveryMessage (Get-ItemProperty -Path $stateKey)
+    if ($tpmPending) { Set-TpmProtectorPending } else { Remove-LockState }
+}
 if ($null -eq $state) {
     New-Item -Path $stateKey -Force | Out-Null
 }
@@ -349,8 +359,7 @@ try {
     [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey($bootKeyPath, $true, [Microsoft.Win32.RegistryOptions]::Volatile).Close()
 } catch {
     Write-Output "The lock couldn't be prepared: $_"
-    Restore-RecoveryMessage (Get-ItemProperty -Path $stateKey)
-    Remove-LockState
+    Undo-Lock
     exit 6
 }
 
@@ -360,8 +369,7 @@ $exitCode = $LASTEXITCODE
 $ErrorActionPreference = 'Stop'
 if ($exitCode -ne 0) {
     Write-Output "manage-bde -forcerecovery failed with exit code ${exitCode}: $output"
-    Restore-RecoveryMessage (Get-ItemProperty -Path $stateKey)
-    Remove-LockState
+    Undo-Lock
     exit 5
 }
 

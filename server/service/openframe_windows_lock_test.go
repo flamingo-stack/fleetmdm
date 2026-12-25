@@ -455,8 +455,7 @@ func TestOpenframeWindowsUnlockScriptWithoutTPM(t *testing.T) {
 	require.True(t, found)
 	failure, unlocked, found := strings.Cut(failure, "exit 0\n}")
 	require.True(t, found, "the missing protector doesn't fail the unlock")
-	require.Contains(t, failure, "-Name Unlocked -Value 1")
-	require.Contains(t, failure, "'MessageSet'")
+	require.Contains(t, failure, "Set-TpmProtectorPending")
 	require.NotContains(t, failure, "Remove-LockState", "the record and the startup task stay to add the protector later")
 	require.Contains(t, unlocked, "Remove-LockState")
 	require.Less(t, strings.Index(script, "Restore-RecoveryMessage $state\n"), strings.Index(script, "if ($null -ne $tpmError) {"),
@@ -465,6 +464,8 @@ func TestOpenframeWindowsUnlockScriptWithoutTPM(t *testing.T) {
 	lock := openframeWindowsLockScript(uuid.NewString(), strings.Repeat("a", 64), "")
 	_, fresh, found := strings.Cut(lock, "if ($null -eq $state -or $state.Unlocked -eq 1) {")
 	require.True(t, found, "a new lock records the message policy again")
+	require.Contains(t, lock, "if ($tpmPending) { Set-TpmProtectorPending } else { Remove-LockState }",
+		"a new lock that fails keeps trying to add the protector")
 	require.Less(t, strings.Index(fresh, "-Name Unlocked"), strings.Index(fresh, "-Name RecoveryKeyMessage -Value $message"))
 }
 

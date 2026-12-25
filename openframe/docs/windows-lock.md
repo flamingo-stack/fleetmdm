@@ -87,7 +87,7 @@ The script:
 A TPM protector that can't be added back, e.g. as a bootable CD or DVD is in the drive or the TPM is off, doesn't fail
 the unlock: the key was typed and the PC started, so the script says so in its output and exits 0. The PC asks for the key at every start until
 it has the protector. The record, marked `Unlocked`, and the startup task stay, and each start tries again; fleetd also
-tries when it replaces the key, which it does without a TPM too. If the failure kept the host locked, its key, already
+tries when it replaces the key, which it does without a TPM too. A new lock that fails with exit 5 or 6 leaves both. If the failure kept the host locked, its key, already
 read out, would stay valid, and lock and wipe would be refused until the TPM worked.
 
 Exit code 0 makes the host unlocked, as upstream, and records `unlocked_host` with no user. Any other failure than
