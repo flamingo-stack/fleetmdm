@@ -194,7 +194,8 @@ func (svc *Service) openframeRecordWindowsLockResult(ctx context.Context, host *
 // openframeWindowsLockCommon is what the lock and unlock scripts share. The lock is recorded under stateKey; the
 // volatile bootKey, which Windows drops at restart, says the PC hasn't restarted since; a startup task runs the unlock
 // script on the PC itself, so the TPM protector comes back even when fleetd doesn't; BitLockerLastLockId under
-// rootKey keeps the last lock that ran, so a lock fleetd runs again after its result was lost does nothing.
+// rootKey keeps the last lock that ran, so a lock fleetd runs again after its result was lost does nothing. A PC
+// unlocked without its TPM protector keeps stateKey, marked Unlocked, and the task, which adds the protector later.
 const openframeWindowsLockCommon = `$drive = $env:SystemDrive
 $rootKey = 'HKLM:\SOFTWARE\OpenFrame'
 $stateKey = 'HKLM:\SOFTWARE\OpenFrame\BitLockerLock'
@@ -238,19 +239,27 @@ if (Test-Path "HKLM:\$bootKeyPath") {
     exit 10
 }
 
+$tpmError = $null
 if ($state.HadTpm -eq 1) {
-    $volume = Get-BitLockerVolume -MountPoint $drive
-    if (-not ($volume.KeyProtector | Where-Object { "$($_.KeyProtectorType)" -eq 'Tpm' })) {
-        try {
+    try {
+        $volume = Get-BitLockerVolume -MountPoint $drive
+        if (-not ($volume.KeyProtector | Where-Object { "$($_.KeyProtectorType)" -eq 'Tpm' })) {
             Add-BitLockerKeyProtector -MountPoint $drive -TpmProtector | Out-Null
-        } catch {
-            Write-Output "The PC was unlocked, but its TPM protector couldn't be added back: $_"
-            exit 11
         }
+    } catch {
+        $tpmError = "$_"
     }
 }
 
 Restore-RecoveryMessage $state
+if ($null -ne $tpmError) {
+    Set-ItemProperty -Path $stateKey -Name Unlocked -Value 1 -Type DWord
+    foreach ($name in 'MessageSet', 'PreviousRecoveryKeyMessageSource', 'PreviousRecoveryKeyMessage') {
+        Remove-ItemProperty -Path $stateKey -Name $name -ErrorAction SilentlyContinue
+    }
+    Write-Output "Unlocked: the PC started with its recovery key. Its TPM protector couldn't be added back, so every start asks for the key; the next start tries again: $tpmError"
+    exit 0
+}
 Remove-LockState
 Write-Output "Unlocked: the PC started with its recovery key."
 exit 0
@@ -301,12 +310,19 @@ if (@($tpm | Where-Object { "$($_.KeyProtectorType)" -ne 'Tpm' }).Count -gt 0) {
 $state = Get-ItemProperty -Path $stateKey -ErrorAction SilentlyContinue
 if ($null -eq $state) {
     New-Item -Path $stateKey -Force | Out-Null
+}
+if ($null -eq $state -or $state.Unlocked -eq 1) {
     $policy = Get-ItemProperty -Path $policyKey -ErrorAction SilentlyContinue
     foreach ($name in 'RecoveryKeyMessageSource', 'RecoveryKeyMessage') {
         if ($null -ne $policy -and $null -ne $policy.$name) {
             Set-ItemProperty -Path $stateKey -Name "Previous$name" -Value $policy.$name
+        } else {
+            Remove-ItemProperty -Path $stateKey -Name "Previous$name" -ErrorAction SilentlyContinue
         }
     }
+    Remove-ItemProperty -Path $stateKey -Name Unlocked -ErrorAction SilentlyContinue
+}
+if ($null -eq $state) {
     Set-ItemProperty -Path $stateKey -Name HadTpm -Value ([int]($tpm.Count -gt 0)) -Type DWord
 } else {
     if ($tpm.Count -gt 0) {
