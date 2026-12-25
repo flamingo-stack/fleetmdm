@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/fleetdm/fleet/v4/server/contexts/ctxerr"
@@ -17,6 +18,11 @@ type OpenframeKeyWrapper interface {
 	Encrypt(ctx context.Context, keyName string, plaintext []byte) ([]byte, error)
 	Decrypt(ctx context.Context, keyName string, ciphertext []byte) ([]byte, error)
 }
+
+const (
+	openframeServerPrivateKeyLockName           = "openframe_server_private_key"
+	openframeServerPrivateKeyLockTimeoutSeconds = 300
+)
 
 const openframeTablesWithEncryptedDataQuery = `
 SELECT t.name FROM (
@@ -39,78 +45,162 @@ type openframeServerPrivateKeyRow struct {
 
 func OpenframeLoadServerPrivateKey(
 	ctx context.Context,
-	db sqlx.ExtContext,
+	db *sqlx.DB,
+	logger *slog.Logger,
 	wrapper OpenframeKeyWrapper,
 	kmsKeyName string,
 	newKey func() (string, error),
 ) (string, error) {
-	row, err := openframeReadServerPrivateKey(ctx, db)
-	switch {
-	case err == nil:
-		return openframeUnwrapServerPrivateKey(ctx, wrapper, kmsKeyName, row)
-	case !errors.Is(err, sql.ErrNoRows):
+	rows, err := openframeReadServerPrivateKeyWraps(ctx, db)
+	if err != nil {
 		return "", err
 	}
+	if row := openframeServerPrivateKeyWrapFor(rows, kmsKeyName); row != nil {
+		return openframeUnwrapServerPrivateKey(ctx, wrapper, row)
+	}
 
+	conn, err := db.Connx(ctx)
+	if err != nil {
+		return "", ctxerr.Wrap(ctx, err, "opening a connection to load the server private key")
+	}
+	defer conn.Close()
+	if err := openframeLockServerPrivateKey(ctx, conn); err != nil {
+		return "", err
+	}
+	defer openframeUnlockServerPrivateKey(ctx, conn)
+
+	return openframeLoadServerPrivateKeyLocked(ctx, conn, logger, wrapper, kmsKeyName, newKey)
+}
+
+func openframeLoadServerPrivateKeyLocked(
+	ctx context.Context,
+	conn *sqlx.Conn,
+	logger *slog.Logger,
+	wrapper OpenframeKeyWrapper,
+	kmsKeyName string,
+	newKey func() (string, error),
+) (string, error) {
+	rows, err := openframeReadServerPrivateKeyWraps(ctx, conn)
+	if err != nil {
+		return "", err
+	}
+	if row := openframeServerPrivateKeyWrapFor(rows, kmsKeyName); row != nil {
+		return openframeUnwrapServerPrivateKey(ctx, wrapper, row)
+	}
+
+	var key, source string
+	if len(rows) > 0 {
+		key, source, err = openframeUnwrapAnyServerPrivateKey(ctx, wrapper, kmsKeyName, rows)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		key, err = openframeNewServerPrivateKey(ctx, conn, newKey)
+		if err != nil {
+			return "", err
+		}
+	}
+
+	wrapped, err := wrapper.Encrypt(ctx, kmsKeyName, []byte(key))
+	if err != nil {
+		return "", ctxerr.Wrapf(ctx, err, "wrapping server private key with %s", kmsKeyName)
+	}
+	if _, err := conn.ExecContext(ctx,
+		`INSERT INTO openframe_server_private_key_wraps (kms_key_name, wrapped_key) VALUES (?, ?)`,
+		kmsKeyName, wrapped,
+	); err != nil {
+		return "", ctxerr.Wrap(ctx, err, "storing wrapped server private key")
+	}
+	if source != "" {
+		logger.WarnContext(ctx, "server private key wrapped with a new Cloud KMS key",
+			"kms_key", kmsKeyName, "unwrapped_with", source, "wraps", len(rows)+1)
+	} else {
+		logger.InfoContext(ctx, "new server private key generated and wrapped with Cloud KMS", "kms_key", kmsKeyName)
+	}
+	return key, nil
+}
+
+func openframeNewServerPrivateKey(ctx context.Context, conn *sqlx.Conn, newKey func() (string, error)) (string, error) {
 	var tables []string
-	if err := sqlx.SelectContext(ctx, db, &tables, openframeTablesWithEncryptedDataQuery); err != nil {
+	if err := sqlx.SelectContext(ctx, conn, &tables, openframeTablesWithEncryptedDataQuery); err != nil {
 		return "", ctxerr.Wrap(ctx, err, "checking for data encrypted with the server private key")
 	}
 	if len(tables) > 0 {
 		return "", ctxerr.Errorf(ctx, "no wrapped server private key is stored, but %s already hold data encrypted with another key; "+
 			"a new key would make that data unreadable", strings.Join(tables, ", "))
 	}
-
 	key, err := newKey()
 	if err != nil {
 		return "", ctxerr.Wrap(ctx, err, "generating server private key")
 	}
-	wrapped, err := wrapper.Encrypt(ctx, kmsKeyName, []byte(key))
-	if err != nil {
-		return "", ctxerr.Wrapf(ctx, err, "wrapping server private key with %s", kmsKeyName)
-	}
-	if _, err := db.ExecContext(ctx,
-		`INSERT IGNORE INTO openframe_server_private_key (id, kms_key_name, wrapped_key) VALUES (1, ?, ?)`,
-		kmsKeyName, wrapped,
-	); err != nil {
-		return "", ctxerr.Wrap(ctx, err, "storing wrapped server private key")
-	}
-
-	row, err = openframeReadServerPrivateKey(ctx, db)
-	if err != nil {
-		return "", err
-	}
-	return openframeUnwrapServerPrivateKey(ctx, wrapper, kmsKeyName, row)
+	return key, nil
 }
 
-func openframeReadServerPrivateKey(ctx context.Context, db sqlx.QueryerContext) (*openframeServerPrivateKeyRow, error) {
-	var row openframeServerPrivateKeyRow
-	err := sqlx.GetContext(ctx, db, &row, `SELECT kms_key_name, wrapped_key FROM openframe_server_private_key WHERE id = 1`)
-	if err == nil {
-		return &row, nil
+func openframeUnwrapAnyServerPrivateKey(
+	ctx context.Context,
+	wrapper OpenframeKeyWrapper,
+	kmsKeyName string,
+	rows []openframeServerPrivateKeyRow,
+) (string, string, error) {
+	errs := make([]error, 0, len(rows))
+	for i := range rows {
+		key, err := wrapper.Decrypt(ctx, rows[i].KMSKeyName, rows[i].WrappedKey)
+		if err == nil {
+			return string(key), rows[i].KMSKeyName, nil
+		}
+		errs = append(errs, ctxerr.Wrap(ctx, err, rows[i].KMSKeyName))
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+	return "", "", ctxerr.Wrapf(ctx, errors.Join(errs...),
+		"no server private key is wrapped with %s yet, and none of the stored wraps could be unwrapped to add it", kmsKeyName)
+}
+
+func openframeServerPrivateKeyWrapFor(rows []openframeServerPrivateKeyRow, kmsKeyName string) *openframeServerPrivateKeyRow {
+	for i := range rows {
+		if rows[i].KMSKeyName == kmsKeyName {
+			return &rows[i]
+		}
+	}
+	return nil
+}
+
+func openframeReadServerPrivateKeyWraps(ctx context.Context, db sqlx.QueryerContext) ([]openframeServerPrivateKeyRow, error) {
+	var rows []openframeServerPrivateKeyRow
+	err := sqlx.SelectContext(ctx, db, &rows,
+		`SELECT kms_key_name, wrapped_key FROM openframe_server_private_key_wraps ORDER BY created_at, kms_key_name`)
+	if err == nil {
+		return rows, nil
 	}
 	var mysqlErr *mysql.MySQLError
 	if errors.As(err, &mysqlErr) && mysqlErr.Number == 1146 {
-		return nil, ctxerr.New(ctx, "table openframe_server_private_key does not exist; run fleet prepare db first")
+		return nil, ctxerr.New(ctx, "table openframe_server_private_key_wraps does not exist; run fleet prepare db first")
 	}
-	return nil, ctxerr.Wrap(ctx, err, "reading wrapped server private key")
+	return nil, ctxerr.Wrap(ctx, err, "reading wrapped server private keys")
+}
+
+func openframeLockServerPrivateKey(ctx context.Context, conn *sqlx.Conn) error {
+	var acquired sql.NullInt64
+	if err := conn.GetContext(ctx, &acquired, `SELECT GET_LOCK(?, ?)`,
+		openframeServerPrivateKeyLockName, openframeServerPrivateKeyLockTimeoutSeconds); err != nil {
+		return ctxerr.Wrap(ctx, err, "locking the server private key")
+	}
+	if !acquired.Valid || acquired.Int64 != 1 {
+		return ctxerr.Errorf(ctx, "another Fleet server held the server private key lock for %d seconds", openframeServerPrivateKeyLockTimeoutSeconds)
+	}
+	return nil
+}
+
+func openframeUnlockServerPrivateKey(ctx context.Context, conn *sqlx.Conn) {
+	_, _ = conn.ExecContext(context.WithoutCancel(ctx), `SELECT RELEASE_LOCK(?)`, openframeServerPrivateKeyLockName)
 }
 
 func openframeUnwrapServerPrivateKey(
 	ctx context.Context,
 	wrapper OpenframeKeyWrapper,
-	kmsKeyName string,
 	row *openframeServerPrivateKeyRow,
 ) (string, error) {
-	if row.KMSKeyName != kmsKeyName {
-		return "", ctxerr.Errorf(ctx, "the server private key is wrapped with %s, but private_key_kms_key is %s", row.KMSKeyName, kmsKeyName)
-	}
-	key, err := wrapper.Decrypt(ctx, kmsKeyName, row.WrappedKey)
+	key, err := wrapper.Decrypt(ctx, row.KMSKeyName, row.WrappedKey)
 	if err != nil {
-		return "", ctxerr.Wrapf(ctx, err, "unwrapping server private key with %s", kmsKeyName)
+		return "", ctxerr.Wrapf(ctx, err, "unwrapping server private key with %s", row.KMSKeyName)
 	}
 	return string(key), nil
 }
