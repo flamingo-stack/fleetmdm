@@ -253,18 +253,16 @@ if (Test-Path "HKLM:\$bootKeyPath") {
 }
 
 $tpmError = $null
-if ($state.HadTpm -eq 1) {
-    try {
-        $volume = Get-BitLockerVolume -MountPoint $drive
-        if (-not ($volume.KeyProtector | Where-Object { "$($_.KeyProtectorType)" -eq 'Tpm' })) {
-            Add-BitLockerKeyProtector -MountPoint $drive -TpmProtector | Out-Null
-        }
-        if ($volume.ProtectionStatus -ne 'On') {
-            Resume-BitLocker -MountPoint $drive | Out-Null
-        }
-    } catch {
-        $tpmError = "$_"
+try {
+    $volume = Get-BitLockerVolume -MountPoint $drive
+    if ($state.HadTpm -eq 1 -and -not ($volume.KeyProtector | Where-Object { "$($_.KeyProtectorType)" -eq 'Tpm' })) {
+        Add-BitLockerKeyProtector -MountPoint $drive -TpmProtector | Out-Null
     }
+    if ($volume.ProtectionStatus -ne 'On') {
+        Resume-BitLocker -MountPoint $drive | Out-Null
+    }
+} catch {
+    $tpmError = "$_"
 }
 
 Restore-RecoveryMessage $state

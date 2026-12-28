@@ -445,10 +445,11 @@ func TestOpenframeWindowsUnlockScript(t *testing.T) {
 	require.Less(t, strings.Index(script, "exit 10"), strings.Index(script, "Add-BitLockerKeyProtector"), "nothing changes before the PC restarted")
 	require.Contains(t, script, "Restore-RecoveryMessage $state")
 	require.Contains(t, script, "Unregister-ScheduledTask")
-	_, restore, found := strings.Cut(script, "if ($state.HadTpm -eq 1) {")
+	_, restore, found := strings.Cut(script, "if ($state.HadTpm -eq 1 -and ")
 	require.True(t, found)
 	restore, _, found = strings.Cut(restore, "} catch {")
 	require.True(t, found)
+	require.Contains(t, restore, "\n    }\n    if ($volume.ProtectionStatus -ne 'On') {", "a PC without a TPM gets its protection back too")
 	require.Less(t, strings.Index(restore, "Add-BitLockerKeyProtector"), strings.Index(restore, "Resume-BitLocker"),
 		"protection that a failed lock left suspended comes back with the TPM protector, and a failure is tried again")
 }
