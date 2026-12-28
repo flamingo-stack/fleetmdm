@@ -56,7 +56,14 @@ It runs on the PC as SYSTEM, in PowerShell, and on `%SystemDrive%`. Each request
    `HKLM\SOFTWARE\OpenFrame\BitLockerLockBoot`, which Windows drops at restart (exit 6 if either fails);
 8. runs `manage-bde -forcerecovery`, which also deletes the drive's TPM protectors (exit 5 if it fails, with the
    message, the record, the task and the volatile key undone). Its error output doesn't end the script;
-9. records the request's id, restarts the PC in 30 seconds, closing open apps, and exits 0, so that fleetd reports
+9. checks that the drive now opens only with its recovery key: BitLocker protection is on and no TPM protector is
+   left. `-forcerecovery` can report success with the protection suspended, as on a PC whose drive Windows encrypted by
+   itself: it refuses to delete the TPM protector as the last key, suspends the protection and deletes it then. The PC
+   would start without a key while Fleet shows it locked. The script turns the protection on again (`Resume-BitLocker`);
+   if the drive still opens without its key, it adds the TPM protector back, tries once more to turn the protection on,
+   as it was before the lock, undoes the lock as in step 8 and exits 7, without a restart. A TPM protector that can't be
+   added back is left to the startup task, as after an unlock;
+10. records the request's id, restarts the PC in 30 seconds, closing open apps, and exits 0, so that fleetd reports
    the result before it.
 
 A failed lock clears the pending lock and records `failed_lock` with the exit code; a lock that succeeded records
@@ -91,7 +98,7 @@ The script:
 A TPM protector that can't be added back, e.g. as a bootable CD or DVD is in the drive or the TPM is off, doesn't fail
 the unlock: the key was typed and the PC started, so the script says so in its output and exits 0. The PC asks for the key at every start until
 it has the protector. The record, marked `Unlocked`, and the startup task stay, and each start tries again; fleetd also
-tries when it replaces the key, which it does without a TPM too. A new lock that fails with exit 5 or 6 leaves both. If the failure kept the host locked, its key, already
+tries when it replaces the key, which it does without a TPM too. A new lock that fails with exit 5, 6 or 7 leaves both. If the failure kept the host locked, its key, already
 read out, would stay valid, and lock and wipe would be refused until the TPM worked.
 
 Exit code 0 makes the host unlocked, as upstream, and records `unlocked_host` with no user. Any other failure than

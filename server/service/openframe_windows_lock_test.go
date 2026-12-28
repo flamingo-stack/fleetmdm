@@ -469,6 +469,27 @@ func TestOpenframeWindowsUnlockScriptWithoutTPM(t *testing.T) {
 	require.Less(t, strings.Index(fresh, "-Name Unlocked"), strings.Index(fresh, "-Name RecoveryKeyMessage -Value $message"))
 }
 
+func TestOpenframeWindowsLockScriptChecksTheDriveIsLocked(t *testing.T) {
+	script := openframeWindowsLockScript(uuid.NewString(), strings.Repeat("a", 64), "")
+	_, afterRecovery, found := strings.Cut(script, "-forcerecovery $drive 2>&1")
+	require.True(t, found)
+	check, restart, found := strings.Cut(afterRecovery, "exit 7\n}")
+	require.True(t, found, "a drive that opens without its key fails the lock")
+
+	require.Contains(t, check, "Resume-BitLocker -MountPoint $drive", "protection that Windows suspended is turned on again")
+	require.Contains(t, check, `-like 'Tpm*'`, "a TPM protector that is left opens the drive too")
+	_, failure, found := strings.Cut(check, "if ($null -ne $notLocked) {")
+	require.True(t, found)
+	require.Less(t, strings.Index(failure, "Add-BitLockerKeyProtector"), strings.Index(failure, "Undo-Lock"),
+		"the TPM protector is back before the record that asks for it is removed")
+	require.Less(t, strings.Index(failure, "Add-BitLockerKeyProtector"), strings.Index(failure, "Resume-BitLocker"),
+		"a failed lock leaves the protection on, as it was, once the TPM protector is back")
+
+	require.NotContains(t, check, "shutdown.exe", "a PC that isn't locked isn't restarted")
+	require.NotContains(t, check, "BitLockerLastLockId")
+	require.Less(t, strings.Index(restart, "BitLockerLastLockId"), strings.Index(restart, "shutdown.exe"))
+}
+
 func TestOpenframeWindowsUnlockScriptRecoveryMessage(t *testing.T) {
 	_, restore, found := strings.Cut(openframeWindowsUnlockScript, "function Restore-RecoveryMessage($state) {")
 	require.True(t, found)

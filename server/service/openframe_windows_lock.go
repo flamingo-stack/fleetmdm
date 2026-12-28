@@ -378,6 +378,46 @@ if ($exitCode -ne 0) {
     exit 5
 }
 
+$notLocked = $null
+try {
+    $volume = Get-BitLockerVolume -MountPoint $drive
+    if ($volume.ProtectionStatus -ne 'On') {
+        Resume-BitLocker -MountPoint $drive | Out-Null
+        $volume = Get-BitLockerVolume -MountPoint $drive
+    }
+    if ($volume.ProtectionStatus -ne 'On') {
+        $notLocked = "BitLocker protection is $($volume.ProtectionStatus)"
+    } elseif (@($volume.KeyProtector | Where-Object { "$($_.KeyProtectorType)" -like 'Tpm*' }).Count -gt 0) {
+        $notLocked = 'the drive still has a TPM protector'
+    }
+} catch {
+    $notLocked = "$_"
+}
+if ($null -ne $notLocked) {
+    Write-Output "$drive would start without its recovery key, so the PC isn't locked: $notLocked"
+    if ((Get-ItemProperty -Path $stateKey).HadTpm -eq 1) {
+        try {
+            $volume = Get-BitLockerVolume -MountPoint $drive
+            if (-not ($volume.KeyProtector | Where-Object { "$($_.KeyProtectorType)" -eq 'Tpm' })) {
+                Add-BitLockerKeyProtector -MountPoint $drive -TpmProtector | Out-Null
+            }
+            $tpmPending = $false
+        } catch {
+            Write-Output "Its TPM protector couldn't be added back; the next start tries again: $_"
+            $tpmPending = $true
+        }
+    }
+    if (-not $tpmPending) {
+        try {
+            Resume-BitLocker -MountPoint $drive | Out-Null
+        } catch {
+            Write-Output "BitLocker protection couldn't be turned on again: $_"
+        }
+    }
+    Undo-Lock
+    exit 7
+}
+
 Set-ItemProperty -Path $rootKey -Name BitLockerLastLockId -Value $lockId
 & shutdown.exe /r /f /t 30 /d p:4:1 /c 'This PC is locked. It starts again with its BitLocker recovery key.'
 Write-Output "Locked $drive; the PC restarts to the BitLocker recovery screen in 30 seconds."
