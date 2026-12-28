@@ -413,6 +413,9 @@ Flag-parsing / mode-precedence unit tests in `server/fleet/openframe_test.go`. M
 - **Windows MDM challenge state** — upstream stores the SyncML message of a device that has not yet
   authenticated (`saveResponse` in the Challenge state) and resets its nonce; results keyed by a
   command uuid it cannot guess.
+- **A tenant can block another's Mac lock** — as with the Windows wipe below: a host with the Mac's
+  hardware uuid in another tenant makes the lock refused until that host is deleted
+  ([macos-lock.md](macos-lock.md)).
 - **A tenant can block or cancel another's Windows wipe** — a tenant that knows another's hardware
   uuid can enroll a host with it; the other tenant's wipe is then refused, or cancelled when it is
   still queued, until that host is deleted. Fail-closed on purpose: a wipe that reaches the wrong

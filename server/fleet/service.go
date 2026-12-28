@@ -1281,6 +1281,15 @@ type Service interface {
 	OpenframeLockWindowsHost(ctx context.Context, hostID uint, message string) (bool, error)
 	// <<< OPENFRAME(windows-lock)
 
+	// >>> OPENFRAME(macos-lock): Mac lock and unlock PIN — openframe/docs/macos-lock.md
+	// OpenframeLockMacOSHost queues the lock of a Mac with the message, if any, for its lock screen. It reports false,
+	// having done nothing, for a host of another platform.
+	OpenframeLockMacOSHost(ctx context.Context, hostID uint, message string) (bool, error)
+	// OpenframeReadMacOSUnlockPIN returns the lock status of a Mac that is locked or about to be, with its unlock PIN,
+	// and records who read it. It returns nil for a host of another platform.
+	OpenframeReadMacOSUnlockPIN(ctx context.Context, hostID uint) (*HostLockWipeStatus, error)
+	// <<< OPENFRAME(macos-lock)
+
 	// NewMDMUnsupportedConfigProfile is called when a profile with an
 	// unsupported extension is uploaded.
 	NewMDMUnsupportedConfigProfile(ctx context.Context, teamID uint, filename string) error

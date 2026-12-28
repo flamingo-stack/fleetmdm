@@ -306,7 +306,7 @@ func TestOpenframeLockEndpoint(t *testing.T) {
 	require.Contains(t, f.request.ScriptContents, base64.StdEncoding.EncodeToString([]byte("call IT")))
 
 	f = newOpenframeWindowsLockFixture(t)
-	f.host.Platform = "darwin"
+	f.host.Platform = "ubuntu"
 	require.ErrorIs(t, call(f, f.ctx).Err, fleet.ErrMissingLicense, "another platform goes to upstream")
 
 	f = newOpenframeWindowsLockFixture(t)

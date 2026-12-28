@@ -1294,6 +1294,18 @@ type Datastore interface {
 	OpenframeReplaceWindowsRecoveryKey(ctx context.Context, hostID uint) error
 	// <<< OPENFRAME(windows-lock)
 
+	// >>> OPENFRAME(macos-lock): Mac lock and unlock — openframe/docs/macos-lock.md
+	// OpenframeMacOSLockReachesHost reports whether an MDM command sent to the host's hardware UUID reaches that host and
+	// no other.
+	OpenframeMacOSLockReachesHost(ctx context.Context, hostID uint) (bool, error)
+	// OpenframeMacOSHostsPendingLock returns the host a DeviceLock command was queued for, none once its success was
+	// recorded.
+	OpenframeMacOSHostsPendingLock(ctx context.Context, hostUUID, commandUUID string) ([]*Host, error)
+	// OpenframeUnlockMacOSHosts clears the lock of a Mac that checked in after it was locked and returns the hosts it
+	// unlocked.
+	OpenframeUnlockMacOSHosts(ctx context.Context, hostUUID string) ([]*Host, error)
+	// <<< OPENFRAME(macos-lock)
+
 	// >>> OPENFRAME(enroll-machine-identity)
 	// OpenframeRefuseSharedHardwareUUID refuses the MDM enrollment of a host whose hardware UUID another host of its team
 	// shares.
