@@ -22,7 +22,10 @@ import (
 	"google.golang.org/api/option"
 )
 
-const openframeTestKMSKeyName = "projects/p/locations/l/keyRings/r/cryptoKeys/k"
+const (
+	openframeTestKMSKeyName      = "projects/p/locations/l/keyRings/r/cryptoKeys/k"
+	openframeTestOtherKMSKeyName = openframeTestKMSKeyName + "-other"
+)
 
 type openframeFakeKMSServer struct {
 	calls           atomic.Int32
@@ -41,8 +44,8 @@ func (f *openframeFakeKMSServer) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	wantAAD := base64.StdEncoding.EncodeToString([]byte(openframeServerPrivateKeyAAD))
-	switch {
-	case r.URL.Path == "/v1/"+openframeTestKMSKeyName+":encrypt":
+	switch r.URL.Path {
+	case "/v1/" + openframeTestKMSKeyName + ":encrypt", "/v1/" + openframeTestOtherKMSKeyName + ":encrypt":
 		var req cloudkms.EncryptRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.AdditionalAuthenticatedData != wantAAD {
 			w.WriteHeader(http.StatusBadRequest)
@@ -62,7 +65,7 @@ func (f *openframeFakeKMSServer) ServeHTTP(w http.ResponseWriter, r *http.Reques
 			VerifiedPlaintextCrc32c: !f.skipVerifyFlag && req.PlaintextCrc32c == openframeCRC32CValue(pt),
 			VerifiedAdditionalAuthenticatedDataCrc32c: true,
 		})
-	case r.URL.Path == "/v1/"+openframeTestKMSKeyName+":decrypt":
+	case "/v1/" + openframeTestKMSKeyName + ":decrypt", "/v1/" + openframeTestOtherKMSKeyName + ":decrypt":
 		var req cloudkms.DecryptRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.AdditionalAuthenticatedData != wantAAD {
 			w.WriteHeader(http.StatusBadRequest)
@@ -207,7 +210,7 @@ func TestOpenframeServerPrivateKeyFromKMS(t *testing.T) {
 		WrappedKey []byte `db:"wrapped_key"`
 	}
 	mysqltest.ExecAdhocSQL(t, ds, func(q sqlx.ExtContext) error {
-		return sqlx.GetContext(t.Context(), q, &stored, `SELECT kms_key_name, wrapped_key FROM openframe_server_private_key WHERE id = 1`)
+		return sqlx.GetContext(t.Context(), q, &stored, `SELECT kms_key_name, wrapped_key FROM openframe_server_private_key_wraps`)
 	})
 	require.Equal(t, openframeTestKMSKeyName, stored.KMSKeyName)
 	require.NotContains(t, string(stored.WrappedKey), first)
@@ -216,8 +219,14 @@ func TestOpenframeServerPrivateKeyFromKMS(t *testing.T) {
 	require.Empty(t, fatal)
 	require.Equal(t, first, second)
 
-	cfg.Server.PrivateKeyKMSKey = openframeTestKMSKeyName + "-other"
-	require.Empty(t, openframeServerPrivateKeyFromKMS(t.Context(), cfg, logger, initFatal, kmsOpts...))
-	require.Len(t, fatal, 1)
-	require.ErrorContains(t, fatal[0], "but private_key_kms_key is "+openframeTestKMSKeyName+"-other")
+	cfg.Server.PrivateKeyKMSKey = openframeTestOtherKMSKeyName
+	other := openframeServerPrivateKeyFromKMS(t.Context(), cfg, logger, initFatal, kmsOpts...)
+	require.Empty(t, fatal)
+	require.Equal(t, first, other)
+
+	var kmsKeyNames []string
+	mysqltest.ExecAdhocSQL(t, ds, func(q sqlx.ExtContext) error {
+		return sqlx.SelectContext(t.Context(), q, &kmsKeyNames, `SELECT kms_key_name FROM openframe_server_private_key_wraps`)
+	})
+	require.ElementsMatch(t, []string{openframeTestKMSKeyName, openframeTestOtherKMSKeyName}, kmsKeyNames)
 }
