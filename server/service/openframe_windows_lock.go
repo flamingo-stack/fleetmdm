@@ -196,6 +196,8 @@ func (svc *Service) openframeRecordWindowsLockResult(ctx context.Context, host *
 // script on the PC itself, so the TPM protector comes back even when fleetd doesn't; BitLockerLastLockId under
 // rootKey keeps the last lock that ran, so a lock fleetd runs again after its result was lost does nothing. A PC
 // unlocked without its TPM protector keeps stateKey, marked Unlocked, and the task, which adds the protector later.
+// A PC that had no recovery message policy gets source 1, the default message: Windows copies the message to the boot
+// data, and leaves the lock's message there when the policy is only removed.
 const openframeWindowsLockCommon = `$drive = $env:SystemDrive
 $rootKey = 'HKLM:\SOFTWARE\OpenFrame'
 $stateKey = 'HKLM:\SOFTWARE\OpenFrame\BitLockerLock'
@@ -206,9 +208,12 @@ $taskName = 'BitLocker unlock'
 
 function Restore-RecoveryMessage($state) {
     if ($state.MessageSet -ne 1) { return }
+    if (-not (Test-Path $policyKey)) { New-Item -Path $policyKey | Out-Null }
     foreach ($name in 'RecoveryKeyMessageSource', 'RecoveryKeyMessage') {
         $previous = $state."Previous$name"
-        if ($null -eq $previous) {
+        if ($null -eq $previous -and $name -eq 'RecoveryKeyMessageSource') {
+            Set-ItemProperty -Path $policyKey -Name $name -Value 1 -Type DWord
+        } elseif ($null -eq $previous) {
             Remove-ItemProperty -Path $policyKey -Name $name -ErrorAction SilentlyContinue
         } elseif ($name -eq 'RecoveryKeyMessageSource') {
             Set-ItemProperty -Path $policyKey -Name $name -Value $previous -Type DWord

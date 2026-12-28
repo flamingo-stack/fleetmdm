@@ -469,6 +469,24 @@ func TestOpenframeWindowsUnlockScriptWithoutTPM(t *testing.T) {
 	require.Less(t, strings.Index(fresh, "-Name Unlocked"), strings.Index(fresh, "-Name RecoveryKeyMessage -Value $message"))
 }
 
+func TestOpenframeWindowsUnlockScriptRecoveryMessage(t *testing.T) {
+	_, restore, found := strings.Cut(openframeWindowsUnlockScript, "function Restore-RecoveryMessage($state) {")
+	require.True(t, found)
+	restore, _, found = strings.Cut(restore, "\nfunction ")
+	require.True(t, found)
+
+	_, noPolicy, found := strings.Cut(restore, "if ($null -eq $previous -and $name -eq 'RecoveryKeyMessageSource') {")
+	require.True(t, found, "a PC that had no message policy is told apart")
+	noPolicy, _, found = strings.Cut(noPolicy, "}")
+	require.True(t, found)
+	require.Equal(t, "Set-ItemProperty -Path $policyKey -Name $name -Value 1 -Type DWord", strings.TrimSpace(noPolicy),
+		"Windows clears the lock's message from the boot data only when the policy asks for the default message")
+
+	created := strings.Index(restore, "New-Item -Path $policyKey")
+	require.NotEqual(t, -1, created, "a policy key removed since the lock doesn't fail the unlock")
+	require.Less(t, created, strings.Index(restore, "Set-ItemProperty -Path $policyKey"))
+}
+
 func TestOpenframePowerShellEncodedCommand(t *testing.T) {
 	decoded, err := base64.StdEncoding.DecodeString(openframePowerShellEncodedCommand("exit 0 # é"))
 	require.NoError(t, err)

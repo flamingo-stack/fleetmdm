@@ -82,7 +82,11 @@ The script:
    recorded;
 3. adds a TPM protector back if the drive had one, as `-forcerecovery` deleted it and Windows would otherwise ask for
    the key at every start;
-4. restores the recovery message policy and removes the record, the volatile key and the startup task.
+4. restores the recovery message policy and removes the record, the volatile key and the startup task. A PC that had no
+   such policy keeps `RecoveryKeyMessageSource` = 1, the default message: Windows copies the message to the boot data
+   (`fverecoverymessage` of the boot manager), and only a policy that asks for the default message clears it there.
+   Without it the recovery screen would go on saying the PC is locked. If the policy key was removed since the lock, the
+   script creates it, and Windows clears the message when its BitLocker service next starts.
 
 A TPM protector that can't be added back, e.g. as a bootable CD or DVD is in the drive or the TPM is off, doesn't fail
 the unlock: the key was typed and the PC started, so the script says so in its output and exits 0. The PC asks for the key at every start until
@@ -127,10 +131,6 @@ recorded in that request's tenant.
 
 ## Not verified on a real PC yet
 
-- that the recovery screen shows the message set by the policy. Microsoft documents the policy
-  (`HKLM\SOFTWARE\Policies\Microsoft\FVE`, `RecoveryKeyMessageSource` = 2 and `RecoveryKeyMessage`), but not when
-  a changed message reaches the recovery screen, which runs before Windows and can't read the registry. The script sets
-  the policy before `manage-bde -forcerecovery`, which changes the drive's protectors;
 - how the recovery screen shows line breaks and characters outside ASCII. Microsoft says pre-boot doesn't support all
   characters and languages; it says nothing about line breaks;
 - the key rotation after the unlock on a drive whose TPM protector the lock removed;
