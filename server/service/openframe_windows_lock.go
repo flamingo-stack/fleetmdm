@@ -259,6 +259,9 @@ if ($state.HadTpm -eq 1) {
         if (-not ($volume.KeyProtector | Where-Object { "$($_.KeyProtectorType)" -eq 'Tpm' })) {
             Add-BitLockerKeyProtector -MountPoint $drive -TpmProtector | Out-Null
         }
+        if ($volume.ProtectionStatus -ne 'On') {
+            Resume-BitLocker -MountPoint $drive | Out-Null
+        }
     } catch {
         $tpmError = "$_"
     }
@@ -267,7 +270,7 @@ if ($state.HadTpm -eq 1) {
 Restore-RecoveryMessage $state
 if ($null -ne $tpmError) {
     Set-TpmProtectorPending
-    Write-Output "Unlocked: the PC started with its recovery key. Its TPM protector couldn't be added back, so every start asks for the key; the next start tries again: $tpmError"
+    Write-Output "Unlocked: the PC started with its recovery key. Its TPM protector or BitLocker protection couldn't be brought back; the next start tries again: $tpmError"
     exit 0
 }
 Remove-LockState
@@ -411,7 +414,8 @@ if ($null -ne $notLocked) {
         try {
             Resume-BitLocker -MountPoint $drive | Out-Null
         } catch {
-            Write-Output "BitLocker protection couldn't be turned on again: $_"
+            Write-Output "BitLocker protection couldn't be turned on again; the next start tries again: $_"
+            $tpmPending = $true
         }
     }
     Undo-Lock

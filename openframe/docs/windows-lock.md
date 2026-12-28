@@ -62,7 +62,7 @@ It runs on the PC as SYSTEM, in PowerShell, and on `%SystemDrive%`. Each request
    would start without a key while Fleet shows it locked. The script turns the protection on again (`Resume-BitLocker`);
    if the drive still opens without its key, it adds the TPM protector back, tries once more to turn the protection on,
    as it was before the lock, undoes the lock as in step 8 and exits 7, without a restart. A TPM protector that can't be
-   added back is left to the startup task, as after an unlock;
+   added back, or protection that can't be turned on, is left to the startup task, as after an unlock;
 10. records the request's id, restarts the PC in 30 seconds, closing open apps, and exits 0, so that fleetd reports
    the result before it.
 
@@ -88,7 +88,7 @@ The script:
    restart with `shutdown /a`. The host stays locked, the drive goes to recovery at the next restart, and nothing is
    recorded;
 3. adds a TPM protector back if the drive had one, as `-forcerecovery` deleted it and Windows would otherwise ask for
-   the key at every start;
+   the key at every start, and turns the protection on if a lock that failed with exit 7 left it suspended;
 4. restores the recovery message policy and removes the record, the volatile key and the startup task. A PC that had no
    such policy keeps `RecoveryKeyMessageSource` = 1, the default message: Windows copies the message to the boot data
    (`fverecoverymessage` of the boot manager), and only a policy that asks for the default message clears it there.
@@ -97,7 +97,7 @@ The script:
 
 A TPM protector that can't be added back, e.g. as a bootable CD or DVD is in the drive or the TPM is off, doesn't fail
 the unlock: the key was typed and the PC started, so the script says so in its output and exits 0. The PC asks for the key at every start until
-it has the protector. The record, marked `Unlocked`, and the startup task stay, and each start tries again; fleetd also
+it has the protector. Protection that can't be turned on is treated the same. The record, marked `Unlocked`, and the startup task stay, and each start tries again; fleetd also
 tries when it replaces the key, which it does without a TPM too. A new lock that fails with exit 5, 6 or 7 leaves both. If the failure kept the host locked, its key, already
 read out, would stay valid, and lock and wipe would be refused until the TPM worked.
 
