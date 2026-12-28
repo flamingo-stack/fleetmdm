@@ -1270,6 +1270,7 @@ CREATE TABLE `host_software_installs` (
 CREATE TABLE `host_updates` (
   `host_id` int unsigned NOT NULL,
   `software_updated_at` timestamp NULL DEFAULT NULL,
+  `software_changed_at` timestamp(6) NULL DEFAULT NULL,
   PRIMARY KEY (`host_id`)
 ) /*!50100 TABLESPACE `innodb_system` */ ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;

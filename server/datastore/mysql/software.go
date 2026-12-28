@@ -494,7 +494,9 @@ func (ds *Datastore) applyChangesForNewSoftwareDB(
 	// The transaction will be retried naturally when the agent refreshes (or IT admin requests a refresh).
 	err = ds.withTx(
 		ctx, func(tx sqlx.ExtContext) error {
-			deleted, err := deleteUninstalledHostSoftwareDB(ctx, tx, hostID, current, incoming)
+			// >>> OPENFRAME(software-signal): track actual link writes — openframe/docs/software-windows-details.md
+			deleted, deletedRows, err := deleteUninstalledHostSoftwareDB(ctx, tx, hostID, current, incoming)
+			// <<< OPENFRAME(software-signal)
 			if err != nil {
 				return err
 			}
@@ -502,7 +504,9 @@ func (ds *Datastore) applyChangesForNewSoftwareDB(
 
 			// Link the pre-inserted software to this host
 			// Software inventory entries were already created in Phase 1
-			inserted, err := ds.linkSoftwareToHost(ctx, tx, hostID, incomingSoftwareByChecksum)
+			// >>> OPENFRAME(software-signal): track actual link writes — openframe/docs/software-windows-details.md
+			inserted, insertedRows, err := ds.linkSoftwareToHost(ctx, tx, hostID, incomingSoftwareByChecksum)
+			// <<< OPENFRAME(software-signal)
 			if err != nil {
 				return err
 			}
@@ -516,6 +520,12 @@ func (ds *Datastore) applyChangesForNewSoftwareDB(
 				return err
 			}
 
+			// >>> OPENFRAME(software-signal): track actual link writes — openframe/docs/software-windows-details.md
+			linksChanged := insertedRows || deletedRows
+			if linksChanged {
+				return markSoftwareChanged(ctx, tx, hostID, true)
+			}
+			// <<< OPENFRAME(software-signal)
 			if err = updateSoftwareUpdatedAt(ctx, tx, hostID); err != nil {
 				return err
 			}
@@ -823,13 +833,14 @@ func UniqueSoftwareTitleStr(values ...string) string {
 
 // delete host_software that is in current map, but not in incoming map.
 // returns the deleted software on the host
+// >>> OPENFRAME(software-signal): track actual link writes — openframe/docs/software-windows-details.md
 func deleteUninstalledHostSoftwareDB(
 	ctx context.Context,
 	tx sqlx.ExecerContext,
 	hostID uint,
 	currentMap map[string]fleet.Software,
 	incomingMap map[string]fleet.Software,
-) ([]fleet.Software, error) {
+) ([]fleet.Software, bool, error) {
 	var deletesHostSoftwareIDs []uint
 	var deletedSoftware []fleet.Software
 
@@ -840,20 +851,24 @@ func deleteUninstalledHostSoftwareDB(
 		}
 	}
 	if len(deletesHostSoftwareIDs) == 0 {
-		return nil, nil
+		return nil, false, nil
 	}
 
 	stmt := `DELETE FROM host_software WHERE host_id = ? AND software_id IN (?);`
 	stmt, args, err := sqlx.In(stmt, hostID, deletesHostSoftwareIDs)
 	if err != nil {
-		return nil, ctxerr.Wrap(ctx, err, "build delete host software query")
+		return nil, false, ctxerr.Wrap(ctx, err, "build delete host software query")
 	}
-	if _, err := tx.ExecContext(ctx, stmt, args...); err != nil {
-		return nil, ctxerr.Wrap(ctx, err, "delete host software")
+	result, err := tx.ExecContext(ctx, stmt, args...)
+	if err != nil {
+		return nil, false, ctxerr.Wrap(ctx, err, "delete host software")
 	}
 
-	return deletedSoftware, nil
+	changed, err := softwareRowsChanged(ctx, result)
+	return deletedSoftware, changed, err
 }
+
+// <<< OPENFRAME(software-signal)
 
 // longestCommonPrefix finds the longest common prefix among a slice of strings.
 // Returns empty string if there's no common prefix.
@@ -1293,12 +1308,13 @@ func (ds *Datastore) preInsertSoftwareInventory(
 
 // linkSoftwareToHost links pre-inserted software to a host.
 // This assumes software inventory entries already exist.
+// >>> OPENFRAME(software-signal): track actual link writes — openframe/docs/software-windows-details.md
 func (ds *Datastore) linkSoftwareToHost(
 	ctx context.Context,
 	tx sqlx.ExtContext,
 	hostID uint,
 	softwareChecksums map[string]fleet.Software,
-) ([]fleet.Software, error) {
+) ([]fleet.Software, bool, error) {
 	var insertsHostSoftware []interface{}
 	var insertedSoftware []fleet.Software
 
@@ -1313,7 +1329,7 @@ func (ds *Datastore) linkSoftwareToHost(
 	// This DB call could be removed to squeeze our a little more performance at the risk of orphaned references.
 	allSoftwareSummaries, err := getExistingSoftwareSummariesByChecksums(ctx, tx, allChecksums)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	// Build ID map
@@ -1343,13 +1359,18 @@ func (ds *Datastore) linkSoftwareToHost(
 	if len(insertsHostSoftware) > 0 {
 		values := strings.TrimSuffix(strings.Repeat("(?,?,?),", len(insertsHostSoftware)/3), ",")
 		stmt := fmt.Sprintf(`INSERT IGNORE INTO host_software (host_id, software_id, last_opened_at) VALUES %s`, values)
-		if _, err := tx.ExecContext(ctx, stmt, insertsHostSoftware...); err != nil {
-			return nil, ctxerr.Wrap(ctx, err, "insert host software")
+		result, err := tx.ExecContext(ctx, stmt, insertsHostSoftware...)
+		if err != nil {
+			return nil, false, ctxerr.Wrap(ctx, err, "insert host software")
 		}
+		changed, err := softwareRowsChanged(ctx, result)
+		return insertedSoftware, changed, err
 	}
 
-	return insertedSoftware, nil
+	return insertedSoftware, false, nil
 }
+
+// <<< OPENFRAME(software-signal)
 
 func (ds *Datastore) reconcileExistingTitleEmptyWindowsUpgradeCodes(
 	ctx context.Context,
