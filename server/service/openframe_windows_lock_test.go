@@ -482,8 +482,10 @@ func TestOpenframeWindowsUnlockScriptRecoveryMessage(t *testing.T) {
 	require.Equal(t, "Set-ItemProperty -Path $policyKey -Name $name -Value 1 -Type DWord", strings.TrimSpace(noPolicy),
 		"Windows clears the lock's message from the boot data only when the policy asks for the default message")
 
-	created := strings.Index(restore, "New-Item -Path $policyKey")
-	require.NotEqual(t, -1, created, "a policy key removed since the lock doesn't fail the unlock")
+	const createPolicyKey = "if (-not (Test-Path $policyKey)) { New-Item -Path $policyKey -Force | Out-Null }"
+	created := strings.Index(restore, createPolicyKey)
+	require.NotEqual(t, -1, created, "a policy key removed since the lock, with its parents or not, doesn't fail the unlock")
+	require.Contains(t, openframeWindowsLockScript(uuid.NewString(), strings.Repeat("a", 64), "locked"), "if ($message -ne '') {\n    "+createPolicyKey)
 	require.Less(t, created, strings.Index(restore, "Set-ItemProperty -Path $policyKey"))
 }
 

@@ -208,7 +208,7 @@ $taskName = 'BitLocker unlock'
 
 function Restore-RecoveryMessage($state) {
     if ($state.MessageSet -ne 1) { return }
-    if (-not (Test-Path $policyKey)) { New-Item -Path $policyKey | Out-Null }
+    if (-not (Test-Path $policyKey)) { New-Item -Path $policyKey -Force | Out-Null }
     foreach ($name in 'RecoveryKeyMessageSource', 'RecoveryKeyMessage') {
         $previous = $state."Previous$name"
         if ($null -eq $previous -and $name -eq 'RecoveryKeyMessageSource') {
@@ -350,7 +350,7 @@ if ($null -eq $state) {
 }
 
 if ($message -ne '') {
-    if (-not (Test-Path $policyKey)) { New-Item -Path $policyKey | Out-Null }
+    if (-not (Test-Path $policyKey)) { New-Item -Path $policyKey -Force | Out-Null }
     Set-ItemProperty -Path $policyKey -Name RecoveryKeyMessageSource -Value 2 -Type DWord
     Set-ItemProperty -Path $policyKey -Name RecoveryKeyMessage -Value $message
     Set-ItemProperty -Path $stateKey -Name MessageSet -Value 1 -Type DWord
