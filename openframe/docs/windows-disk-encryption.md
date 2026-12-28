@@ -80,6 +80,19 @@ person at the PC and the technician who reads the key out can tell they have the
 
 Neither column is secret, so the row stays capturable by CDC.
 
+## Protection of a drive Windows encrypted by itself
+
+Windows 11 can encrypt the drive on its own after a clean install and leave BitLocker protection off: the drive is fully
+encrypted, but it opens without a key. fleetd rotates the recovery key of such a drive, which doesn't turn the protection
+on.
+
+- **When** (`openframeTurnProtectionOn`): after the rotated key is stored in Fleet, never before, so that a PC that asks
+  for its recovery key can always be opened. fleetd turns the protection on (`EnableKeyProtectors`) only when the drive is
+  fully encrypted with its protection off, and reads the status again afterwards.
+- **Not without a TPM protector**: Windows would ask for the recovery key at every start. fleetd adds the protector when
+  there is none; when Windows refuses, the protection stays off and fleetd logs why.
+- **A failure** is tried again every hour, without a new key, also when Fleet no longer asks to encrypt.
+
 ## Archived keys
 
 Without an archived key of the host itself, upstream returns one by hardware serial. In OpenFrame mode, and for a
@@ -97,6 +110,10 @@ another one.
   reach Fleet is lost if the requirement is lifted, or the host leaves MDM, before the next try.
 - The result is written after the key, not with it. Its write is retried on a deadlock or a lock timeout; if it
   fails, `key_stored_at` stays as it was until the next key.
+- fleetd turns the protection on only after it rotated the key. A drive whose key is stored already and whose protection is
+  off, e.g. suspended by an administrator, stays as it is until Fleet asks for a new key, such as after the key was read out
+  to unlock the PC: that rotation turns the protection on too. The next try after a failure is kept in memory: a restart of
+  fleetd drops it.
 - Reading a key needs Windows MDM to be on for the tenant (`VerifyMDMWindowsConfigured`), as upstream.
 
 ## Tests
@@ -105,4 +122,5 @@ another one.
 - `server/datastore/mysql/openframe_windows_disk_encryption_test.go` (`MYSQL_TEST=1`)
 - `server/datastore/mysql/migrations_openframe_test.go` `TestMigrateOpenframeDiskEncryptionKeyProtectorID` (`MYSQL_TEST=1`)
 - `server/fleet/openframe_windows_disk_encryption_test.go`
-- `orbit/pkg/update/openframe_bitlocker_key_id_test.go`
+- `orbit/pkg/update/openframe_bitlocker_key_id_test.go`, `orbit/pkg/update/openframe_bitlocker_protection_test.go`
+- `orbit/pkg/bitlocker/openframe_protection_test.go`
