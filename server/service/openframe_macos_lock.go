@@ -192,17 +192,22 @@ func (svc *MDMAppleCheckinAndCommandService) openframeUnlockMacOSHosts(ctx conte
 	return ctxerr.Wrap(ctx, err, "unlock macOS host")
 }
 
-// openframeRecordMacOSLockActivity records the activity in the host's tenant, as a Mac's MDM request names none, and
-// also when the Mac drops the request.
 func (svc *MDMAppleCheckinAndCommandService) openframeRecordMacOSLockActivity(ctx context.Context, host *fleet.Host, activity fleet.ActivityDetails) {
-	ctx = context.WithoutCancel(ctx)
-	if fleet.IsOpenframeSharedMode() && host.TeamID != nil {
-		ctx = fleet.NewOpenframeTeamContext(ctx, *host.TeamID)
-	}
+	ctx = openframeMacOSLockActivityContext(ctx, host.TeamID, fleet.IsOpenframeSharedMode())
 	if err := svc.newActivityFn(ctx, nil, activity); err != nil {
 		svc.logger.ErrorContext(ctx, "failed to create the activity of a Mac lock", "host_id", host.ID, "activity", activity.ActivityName(), "err", err)
 		ctxerr.Handle(ctx, err)
 	}
+}
+
+// openframeMacOSLockActivityContext pins the activity to the host's tenant in shared mode, as a Mac's MDM request names
+// none, and keeps it when the Mac drops the request.
+func openframeMacOSLockActivityContext(ctx context.Context, teamID *uint, shared bool) context.Context {
+	ctx = context.WithoutCancel(ctx)
+	if shared && teamID != nil {
+		return fleet.NewOpenframeTeamContext(ctx, *teamID)
+	}
+	return ctx
 }
 
 // <<< OPENFRAME(macos-lock)

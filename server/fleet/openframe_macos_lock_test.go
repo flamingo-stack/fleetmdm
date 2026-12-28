@@ -25,3 +25,8 @@ func TestOpenframeMacOSLockSupported(t *testing.T) {
 		require.Equal(t, c.want, OpenframeMacOSLockSupported(&Host{CPUType: c.cpu, OSVersion: c.os}), "%s on %s", c.os, c.cpu)
 	}
 }
+
+func TestOpenframeMacOSLockEnabled(t *testing.T) {
+	require.False(t, OpenframeMacOSLockEnabled(t.Context()))
+	require.True(t, OpenframeMacOSLockEnabled(NewOpenframeModeContext(t.Context())))
+}

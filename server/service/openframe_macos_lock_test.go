@@ -395,3 +395,23 @@ func TestOpenframeMacOSUnlockedOnCheckin(t *testing.T) {
 		fleet.ActivityTypeUnlockedHost{HostID: 1, HostDisplayName: "mac-1", HostPlatform: "darwin"},
 	}, activities)
 }
+
+func TestOpenframeMacOSLockActivityContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	shared := openframeMacOSLockActivityContext(ctx, new(uint(7)), true)
+	require.NoError(t, shared.Err(), "recorded also when the Mac drops the request")
+	teamID, pinned := fleet.OpenframeTeamID(shared)
+	require.True(t, pinned)
+	require.Equal(t, uint(7), teamID)
+
+	for name, unpinned := range map[string]context.Context{
+		"outside shared mode": openframeMacOSLockActivityContext(ctx, new(uint(7)), false),
+		"host of no tenant":   openframeMacOSLockActivityContext(ctx, nil, true),
+	} {
+		_, pinned := fleet.OpenframeTeamID(unpinned)
+		require.False(t, pinned, name)
+		require.NoError(t, unpinned.Err(), name)
+	}
+}

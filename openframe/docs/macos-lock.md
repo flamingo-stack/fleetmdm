@@ -63,4 +63,5 @@ recorded in that host's tenant.
 
 - `server/service/openframe_macos_lock_test.go`
 - `server/fleet/openframe_macos_lock_test.go`
+- `server/mdm/apple/openframe_device_lock_test.go`
 - `server/datastore/mysql/openframe_macos_lock_test.go` (`MYSQL_TEST=1`)
