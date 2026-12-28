@@ -542,6 +542,9 @@ type windowsMDMBitlockerConfigReceiver struct {
 	// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID sent with the key — openframe/docs/windows-disk-encryption.md
 	execKeyProtectorIDFn execKeyProtectorIDFunc
 	// <<< OPENFRAME(windows-disk-encryption)
+	// >>> OPENFRAME(windows-disk-encryption): BitLocker protection of a drive Windows encrypted by itself — openframe/docs/windows-disk-encryption.md
+	openframeProtection openframeBitLockerProtection
+	// <<< OPENFRAME(windows-disk-encryption)
 }
 
 func ApplyWindowsMDMBitlockerFetcherMiddleware(
@@ -558,6 +561,9 @@ func ApplyWindowsMDMBitlockerFetcherMiddleware(
 		// >>> OPENFRAME(windows-disk-encryption): the BitLocker Key ID sent with the key — openframe/docs/windows-disk-encryption.md
 		execKeyProtectorIDFn: comWorker.KeyProtectorID,
 		// <<< OPENFRAME(windows-disk-encryption)
+		// >>> OPENFRAME(windows-disk-encryption): BitLocker protection of a drive Windows encrypted by itself — openframe/docs/windows-disk-encryption.md
+		openframeProtection: openframeBitLockerProtection{turnOnFn: comWorker.TurnProtectionOn},
+		// <<< OPENFRAME(windows-disk-encryption)
 	}
 }
 
@@ -565,6 +571,9 @@ func ApplyWindowsMDMBitlockerFetcherMiddleware(
 // server set the "EnforceBitLockerEncryption" flag to true, executes the command
 // to attempt BitlockerEncryption (or not, if the device is a Windows Server).
 func (w *windowsMDMBitlockerConfigReceiver) Run(cfg *fleet.OrbitConfig) error {
+	// >>> OPENFRAME(windows-disk-encryption): BitLocker protection of a drive Windows encrypted by itself — openframe/docs/windows-disk-encryption.md
+	w.openframeRetryProtection()
+	// <<< OPENFRAME(windows-disk-encryption)
 	if cfg.Notifications.EnforceBitLockerEncryption {
 		if w.mu.TryLock() {
 			defer w.mu.Unlock()
@@ -613,6 +622,9 @@ func (w *windowsMDMBitlockerConfigReceiver) attemptBitlockerEncryption() {
 		}
 		w.pendingRecoveryKey = ""
 		w.lastRun = time.Now()
+		// >>> OPENFRAME(windows-disk-encryption): BitLocker protection of a drive Windows encrypted by itself — openframe/docs/windows-disk-encryption.md
+		w.openframeTurnProtectionOn(targetVolume)
+		// <<< OPENFRAME(windows-disk-encryption)
 		return
 	}
 
@@ -645,6 +657,9 @@ func (w *windowsMDMBitlockerConfigReceiver) attemptBitlockerEncryption() {
 			return
 		}
 		w.lastRun = time.Now()
+		// >>> OPENFRAME(windows-disk-encryption): BitLocker protection of a drive Windows encrypted by itself — openframe/docs/windows-disk-encryption.md
+		w.openframeTurnProtectionOn(targetVolume)
+		// <<< OPENFRAME(windows-disk-encryption)
 		return
 	}
 
