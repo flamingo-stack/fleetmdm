@@ -24,6 +24,7 @@ var (
 type protectableVolume interface {
 	getBitlockerStatus() (*EncryptionStatus, error)
 	getKeyProtectorIDs(protectorType int32) ([]string, error)
+	protectWithTPM(platformValidationProfile *[]uint8) error
 	enableKeyProtectors() error
 }
 
@@ -38,7 +39,9 @@ func turnProtectionOn(vol protectableVolume) (bool, error) {
 		return false, err
 	}
 	if !startsWithTPM {
-		return false, errNoTPMProtector
+		if err := vol.protectWithTPM(nil); err != nil {
+			return false, fmt.Errorf("%w: %w", errNoTPMProtector, err)
+		}
 	}
 
 	if err := vol.enableKeyProtectors(); err != nil {

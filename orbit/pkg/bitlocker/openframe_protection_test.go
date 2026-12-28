@@ -15,9 +15,11 @@ type fakeProtectableVolume struct {
 	protectors    map[int32][]string
 	statusErr     error
 	protectorsErr error
+	addTPMErr     error
 	enableErr     error
 	staysOff      bool
 	enableCalls   int
+	addTPMCalls   int
 }
 
 func (f *fakeProtectableVolume) getBitlockerStatus() (*EncryptionStatus, error) {
@@ -29,6 +31,11 @@ func (f *fakeProtectableVolume) getBitlockerStatus() (*EncryptionStatus, error) 
 
 func (f *fakeProtectableVolume) getKeyProtectorIDs(protectorType int32) ([]string, error) {
 	return f.protectors[protectorType], f.protectorsErr
+}
+
+func (f *fakeProtectableVolume) protectWithTPM(*[]uint8) error {
+	f.addTPMCalls++
+	return f.addTPMErr
 }
 
 func (f *fakeProtectableVolume) enableKeyProtectors() error {
@@ -53,12 +60,14 @@ func TestOpenframeTurnProtectionOn(t *testing.T) {
 		turnedOn    bool
 		err         error
 		enableCalls int
+		addTPMCalls int
 	}{
 		{name: "off with a TPM protector", vol: fakeProtectableVolume{conversion: ConversionStatusFullyEncrypted, protectors: withTPM(1)}, turnedOn: true, enableCalls: 1},
 		{name: "off with a TPM and PIN protector", vol: fakeProtectableVolume{conversion: ConversionStatusFullyEncrypted, protectors: withTPM(4)}, turnedOn: true, enableCalls: 1},
 		{name: "off with a TPM and startup key protector", vol: fakeProtectableVolume{conversion: ConversionStatusFullyEncrypted, protectors: withTPM(5)}, turnedOn: true, enableCalls: 1},
 		{name: "off with a TPM, PIN and startup key protector", vol: fakeProtectableVolume{conversion: ConversionStatusFullyEncrypted, protectors: withTPM(6)}, turnedOn: true, enableCalls: 1},
-		{name: "off without a TPM protector", vol: fakeProtectableVolume{conversion: ConversionStatusFullyEncrypted, protectors: recoveryOnly}, err: errNoTPMProtector},
+		{name: "off without a TPM protector", vol: fakeProtectableVolume{conversion: ConversionStatusFullyEncrypted, protectors: recoveryOnly}, turnedOn: true, addTPMCalls: 1, enableCalls: 1},
+		{name: "a TPM protector can't be added", vol: fakeProtectableVolume{conversion: ConversionStatusFullyEncrypted, protectors: recoveryOnly, addTPMErr: wmiErr}, err: errNoTPMProtector, addTPMCalls: 1},
 		{name: "on already", vol: fakeProtectableVolume{conversion: ConversionStatusFullyEncrypted, protection: 1, protectors: withTPM(1)}},
 		{name: "unknown", vol: fakeProtectableVolume{conversion: ConversionStatusFullyEncrypted, protection: 2, protectors: withTPM(1)}},
 		{name: "still encrypting", vol: fakeProtectableVolume{conversion: ConversionStatusEncryptionInProgress, protectors: withTPM(1)}},
@@ -73,6 +82,13 @@ func TestOpenframeTurnProtectionOn(t *testing.T) {
 			require.ErrorIs(t, err, tc.err)
 			require.Equal(t, tc.turnedOn, turnedOn)
 			require.Equal(t, tc.enableCalls, tc.vol.enableCalls)
+			require.Equal(t, tc.addTPMCalls, tc.vol.addTPMCalls)
 		})
 	}
+}
+
+func TestOpenframeTurnProtectionOnReportsWhyTPMFailed(t *testing.T) {
+	bootableDisc := errors.New("bootable disc in the drive")
+	_, err := turnProtectionOn(&fakeProtectableVolume{conversion: ConversionStatusFullyEncrypted, addTPMErr: bootableDisc})
+	require.ErrorIs(t, err, bootableDisc)
 }

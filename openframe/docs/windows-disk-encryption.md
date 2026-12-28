@@ -89,7 +89,8 @@ on.
 - **When** (`openframeTurnProtectionOn`): after the rotated key is stored in Fleet, never before, so that a PC that asks
   for its recovery key can always be opened. fleetd turns the protection on (`EnableKeyProtectors`) only when the drive is
   fully encrypted with its protection off, and reads the status again afterwards.
-- **Not without a TPM protector**: Windows would ask for the recovery key at every start. fleetd logs the error.
+- **Not without a TPM protector**: Windows would ask for the recovery key at every start. fleetd adds the protector when
+  there is none; when Windows refuses, the protection stays off and fleetd logs why.
 - **A failure** is tried again every hour, without a new key, also when Fleet no longer asks to encrypt.
 
 ## Archived keys
@@ -110,7 +111,8 @@ another one.
 - The result is written after the key, not with it. Its write is retried on a deadlock or a lock timeout; if it
   fails, `key_stored_at` stays as it was until the next key.
 - fleetd turns the protection on only after it rotated the key. A drive whose key is stored already and whose protection is
-  off, e.g. suspended by an administrator, stays as it is. The next try after a failure is kept in memory: a restart of
+  off, e.g. suspended by an administrator, stays as it is until Fleet asks for a new key, such as after the key was read out
+  to unlock the PC: that rotation turns the protection on too. The next try after a failure is kept in memory: a restart of
   fleetd drops it.
 - Reading a key needs Windows MDM to be on for the tenant (`VerifyMDMWindowsConfigured`), as upstream.
 
