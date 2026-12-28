@@ -336,8 +336,8 @@ func TestOpenframeWindowsLockResultActivities(t *testing.T) {
 			fleet.ActivityTypeUnlockedHost{HostID: 1, HostDisplayName: "pc-1", HostPlatform: "windows"},
 		}},
 		{"not restarted yet", host, "unlock_ref", exit(10), false, nil},
-		{"TPM protector not added back", host, "unlock_ref", exit(11), false, []activity_api.ActivityDetails{
-			fleet.ActivityTypeOpenframeUnlockFailedHost{HostID: 1, HostDisplayName: "pc-1", HostPlatform: "windows", ExitCode: 11},
+		{"unlock failed", host, "unlock_ref", exit(1), false, []activity_api.ActivityDetails{
+			fleet.ActivityTypeOpenframeUnlockFailedHost{HostID: 1, HostDisplayName: "pc-1", HostPlatform: "windows", ExitCode: 1},
 		}},
 		{"another script", host, "", exit(0), false, nil},
 		{"wipe", host, "wipe_ref", exit(0), false, nil},
@@ -391,13 +391,13 @@ func TestOpenframeLockActivities(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"host_id": 42, "host_display_name": "pc-1", "host_platform": "windows", "exit_code": 3}`, string(details))
 
-	unlockFailed := fleet.ActivityTypeOpenframeUnlockFailedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows", ExitCode: 11}
+	unlockFailed := fleet.ActivityTypeOpenframeUnlockFailedHost{HostID: 42, HostDisplayName: "pc-1", HostPlatform: "windows", ExitCode: 1}
 	require.Equal(t, "failed_unlock", unlockFailed.ActivityName())
 	require.Equal(t, []uint{42}, unlockFailed.HostIDs())
 	require.True(t, unlockFailed.WasFromAutomation())
 	details, err = json.Marshal(unlockFailed)
 	require.NoError(t, err)
-	require.JSONEq(t, `{"host_id": 42, "host_display_name": "pc-1", "host_platform": "windows", "exit_code": 11}`, string(details))
+	require.JSONEq(t, `{"host_id": 42, "host_display_name": "pc-1", "host_platform": "windows", "exit_code": 1}`, string(details))
 }
 
 func TestOpenframeWindowsUnlockQueuedOnCheckIn(t *testing.T) {
@@ -445,6 +445,28 @@ func TestOpenframeWindowsUnlockScript(t *testing.T) {
 	require.Less(t, strings.Index(script, "exit 10"), strings.Index(script, "Add-BitLockerKeyProtector"), "nothing changes before the PC restarted")
 	require.Contains(t, script, "Restore-RecoveryMessage $state")
 	require.Contains(t, script, "Unregister-ScheduledTask")
+}
+
+func TestOpenframeWindowsUnlockScriptWithoutTPM(t *testing.T) {
+	script := openframeWindowsUnlockScript
+	require.NotContains(t, script, "exit 11", "a PC that started with its key is unlocked, with or without its TPM")
+
+	_, failure, found := strings.Cut(script, "if ($null -ne $tpmError) {")
+	require.True(t, found)
+	failure, unlocked, found := strings.Cut(failure, "exit 0\n}")
+	require.True(t, found, "the missing protector doesn't fail the unlock")
+	require.Contains(t, failure, "Set-TpmProtectorPending")
+	require.NotContains(t, failure, "Remove-LockState", "the record and the startup task stay to add the protector later")
+	require.Contains(t, unlocked, "Remove-LockState")
+	require.Less(t, strings.Index(script, "Restore-RecoveryMessage $state\n"), strings.Index(script, "if ($null -ne $tpmError) {"),
+		"the recovery message is restored either way")
+
+	lock := openframeWindowsLockScript(uuid.NewString(), strings.Repeat("a", 64), "")
+	_, fresh, found := strings.Cut(lock, "if ($null -eq $state -or $state.Unlocked -eq 1) {")
+	require.True(t, found, "a new lock records the message policy again")
+	require.Contains(t, lock, "if ($tpmPending) { Set-TpmProtectorPending } else { Remove-LockState }",
+		"a new lock that fails keeps trying to add the protector")
+	require.Less(t, strings.Index(fresh, "-Name Unlocked"), strings.Index(fresh, "-Name RecoveryKeyMessage -Value $message"))
 }
 
 func TestOpenframePowerShellEncodedCommand(t *testing.T) {
