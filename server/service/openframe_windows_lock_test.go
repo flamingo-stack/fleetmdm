@@ -469,6 +469,26 @@ func TestOpenframeWindowsUnlockScriptWithoutTPM(t *testing.T) {
 	require.Less(t, strings.Index(fresh, "-Name Unlocked"), strings.Index(fresh, "-Name RecoveryKeyMessage -Value $message"))
 }
 
+func TestOpenframeWindowsUnlockScriptRecoveryMessage(t *testing.T) {
+	_, restore, found := strings.Cut(openframeWindowsUnlockScript, "function Restore-RecoveryMessage($state) {")
+	require.True(t, found)
+	restore, _, found = strings.Cut(restore, "\nfunction ")
+	require.True(t, found)
+
+	_, noPolicy, found := strings.Cut(restore, "if ($null -eq $previous -and $name -eq 'RecoveryKeyMessageSource') {")
+	require.True(t, found, "a PC that had no message policy is told apart")
+	noPolicy, _, found = strings.Cut(noPolicy, "}")
+	require.True(t, found)
+	require.Equal(t, "Set-ItemProperty -Path $policyKey -Name $name -Value 1 -Type DWord", strings.TrimSpace(noPolicy),
+		"Windows clears the lock's message from the boot data only when the policy asks for the default message")
+
+	const createPolicyKey = "if (-not (Test-Path $policyKey)) { New-Item -Path $policyKey -Force | Out-Null }"
+	created := strings.Index(restore, createPolicyKey)
+	require.NotEqual(t, -1, created, "a policy key removed since the lock, with its parents or not, doesn't fail the unlock")
+	require.Contains(t, openframeWindowsLockScript(uuid.NewString(), strings.Repeat("a", 64), "locked"), "if ($message -ne '') {\n    "+createPolicyKey)
+	require.Less(t, created, strings.Index(restore, "Set-ItemProperty -Path $policyKey"))
+}
+
 func TestOpenframePowerShellEncodedCommand(t *testing.T) {
 	decoded, err := base64.StdEncoding.DecodeString(openframePowerShellEncodedCommand("exit 0 # é"))
 	require.NoError(t, err)
