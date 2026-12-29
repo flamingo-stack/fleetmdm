@@ -86,7 +86,12 @@ func (ds *Datastore) OpenframeAppleEnrollmentTeams(ctx context.Context, hostUUID
 	return teams, nil
 }
 
-const openframeAppleReconcileDeviceJoin = `ON nd.id = ne.device_id`
+const (
+	openframeAppleReconcileDeviceJoin = `ON nd.id = ne.device_id`
+	// openframeAppleDeviceOfOneHost holds for a host h and its device nd when what is sent to the device reaches that host only.
+	openframeAppleDeviceOfOneHost = `nd.enroll_team_id = h.team_id
+			AND NOT EXISTS (SELECT 1 FROM hosts oh WHERE oh.uuid = h.uuid AND oh.id <> h.id)`
+)
 
 // openframeAppleReconcileHostsStmt keeps the Apple profile and declaration reconcilers, in shared mode, on hosts whose
 // device enrolled into their own tenant and whose uuid no other host has: commands and profile statuses are keyed by
@@ -99,8 +104,7 @@ func openframeAppleReconcileHostsStmt(ctx context.Context, stmt string) (string,
 		return "", ctxerr.New(ctx, "the Apple reconcile host query changed: re-apply the tenant fence")
 	}
 	return strings.Replace(stmt, openframeAppleReconcileDeviceJoin, openframeAppleReconcileDeviceJoin+`
-			AND nd.enroll_team_id = h.team_id
-			AND NOT EXISTS (SELECT 1 FROM hosts oh WHERE oh.uuid = h.uuid AND oh.id <> h.id)`, 1), nil
+			AND `+openframeAppleDeviceOfOneHost, 1), nil
 }
 
 // <<< OPENFRAME(macos-enrollment)

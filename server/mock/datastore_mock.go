@@ -906,6 +906,10 @@ type OpenframeCheckMacOSWipeDeliveryFunc func(ctx context.Context, hostUUID stri
 
 type OpenframeCancelLostMacOSCommandsFunc func(ctx context.Context, hostUUID string) ([]fleet.OpenframeMacOSLostCommands, error)
 
+type OpenframeTeamsRequiringFileVaultFunc func(ctx context.Context) ([]*uint, error)
+
+type OpenframeRecordFileVaultResultsFunc func(ctx context.Context) error
+
 type OpenframeRecordMacOSHostMDMFunc func(ctx context.Context, hostID uint) error
 
 type OpenframeRecordMacOSMDMCheckInFunc func(ctx context.Context, hostUUID string) error
@@ -3529,6 +3533,12 @@ type DataStore struct {
 
 	OpenframeCancelLostMacOSCommandsFunc        OpenframeCancelLostMacOSCommandsFunc
 	OpenframeCancelLostMacOSCommandsFuncInvoked bool
+
+	OpenframeTeamsRequiringFileVaultFunc        OpenframeTeamsRequiringFileVaultFunc
+	OpenframeTeamsRequiringFileVaultFuncInvoked bool
+
+	OpenframeRecordFileVaultResultsFunc        OpenframeRecordFileVaultResultsFunc
+	OpenframeRecordFileVaultResultsFuncInvoked bool
 
 	OpenframeRecordMacOSHostMDMFunc        OpenframeRecordMacOSHostMDMFunc
 	OpenframeRecordMacOSHostMDMFuncInvoked bool
@@ -8568,6 +8578,20 @@ func (s *DataStore) OpenframeCancelLostMacOSCommands(ctx context.Context, hostUU
 	s.OpenframeCancelLostMacOSCommandsFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeCancelLostMacOSCommandsFunc(ctx, hostUUID)
+}
+
+func (s *DataStore) OpenframeTeamsRequiringFileVault(ctx context.Context) ([]*uint, error) {
+	s.mu.Lock()
+	s.OpenframeTeamsRequiringFileVaultFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeTeamsRequiringFileVaultFunc(ctx)
+}
+
+func (s *DataStore) OpenframeRecordFileVaultResults(ctx context.Context) error {
+	s.mu.Lock()
+	s.OpenframeRecordFileVaultResultsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeRecordFileVaultResultsFunc(ctx)
 }
 
 func (s *DataStore) OpenframeRecordMacOSHostMDM(ctx context.Context, hostID uint) error {

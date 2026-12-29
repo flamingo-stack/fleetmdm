@@ -55,6 +55,11 @@ func ReconcileAppleProfilesBatched(
 	if err := ensureFleetProfiles(ctx, ds, logger, block.Bytes); err != nil {
 		logger.ErrorContext(ctx, "unable to ensure fleetd configuration profiles are in place", "details", err)
 	}
+	// >>> OPENFRAME(macos-disk-encryption): the FileVault profile of the teams that require it — openframe/docs/macos-disk-encryption.md
+	if err := openframeEnsureFileVaultProfiles(ctx, ds, block.Bytes); err != nil {
+		logger.ErrorContext(ctx, "unable to ensure FileVault profiles are in place", "details", err)
+	}
+	// <<< OPENFRAME(macos-disk-encryption)
 
 	cursor, err := ds.GetMDMAppleReconcileCursor(ctx)
 	if err != nil {

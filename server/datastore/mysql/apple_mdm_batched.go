@@ -311,6 +311,10 @@ func (ds *Datastore) listAppleProfilesForReconcileTransaction(ctx context.Contex
 		p.IncludeMode = ia.mode
 	}
 
+	// >>> OPENFRAME(macos-disk-encryption): FileVault only for the hosts required to encrypt — openframe/docs/macos-disk-encryption.md
+	openframeLimitFileVaultToRequiredHosts(ctx, out)
+	// <<< OPENFRAME(macos-disk-encryption)
+
 	return out, nil
 }
 

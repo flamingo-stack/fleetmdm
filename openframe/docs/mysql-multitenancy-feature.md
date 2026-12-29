@@ -82,11 +82,13 @@ role-authz grouping upstream; here it is a hard boundary regardless of token rol
   Fleet where every tenant operates as the same Admin user.
 - **host-assignments** (`policy_hosts`/`query_hosts`) — parent verified in team + foreign host ids
   dropped (pre-existing `OPENFRAME(host-assignments)` feature, extended here).
-- **disk encryption** (`openframe_host_disk_encryption`): only the pinned team's Windows hosts can be required or
+- **disk encryption** (`openframe_host_disk_encryption`): only the pinned team's Windows and Mac hosts can be required or
   released, a call without a tenant is refused in shared mode, and the requirement counts only in the tenant it was set
   in (`OpenframeSetHostsDiskEncryption`, `OpenframeReplaceHostsDiskEncryption`, `OpenframeHostDiskEncryption`). The
   replacement lifts only rows of the pinned team, and its generation is kept per team. `GetHostArchivedDiskEncryptionKey` does not
   fall back to the hardware serial in OpenFrame mode or for a pinned request ([windows-disk-encryption.md](windows-disk-encryption.md)).
+  The FileVault profile reaches only the Macs required in their own team, and a host's key is deleted when it changes team
+  ([macos-disk-encryption.md](macos-disk-encryption.md)).
 - **teams** — `TeamLite`/`ListTeams` read fence.
 - **app_config** cache (`cached_mysql.go`) — cache key includes the pinned team so one tenant's
   config is never served to another; unpinned keeps the constant key.

@@ -10,6 +10,11 @@ import (
 // IsDiskEncryptionEnabledForHost checks if disk encryption is enabled for the
 // host team or globally if the host is not assigned to a team.
 func IsDiskEncryptionEnabledForHost(ctx context.Context, logger *slog.Logger, ds fleet.Datastore, host *fleet.Host) bool {
+	// >>> OPENFRAME(macos-disk-encryption): in OpenFrame mode a Mac's own requirement, not its team's — openframe/docs/macos-disk-encryption.md
+	if own, stored := openframeOwnDiskEncryptionRequirement(ctx, logger, ds, host); own {
+		return stored
+	}
+	// <<< OPENFRAME(macos-disk-encryption)
 	// team
 	if host.TeamID != nil {
 		teamMDM, err := ds.TeamMDMConfig(ctx, *host.TeamID)

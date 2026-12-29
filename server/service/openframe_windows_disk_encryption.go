@@ -43,7 +43,7 @@ func (svc *Service) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs
 		return 0, err
 	}
 	applied, err := svc.ds.OpenframeSetHostsDiskEncryption(ctx, hostIDs, required)
-	return applied, ctxerr.Wrap(ctx, err, "set the Windows hosts required to encrypt")
+	return applied, ctxerr.Wrap(ctx, err, "set the hosts required to encrypt")
 }
 
 type openframeReplaceHostsDiskEncryptionRequest struct {
@@ -65,7 +65,7 @@ func openframeReplaceHostsDiskEncryptionEndpoint(ctx context.Context, request an
 	return openframeReplaceHostsDiskEncryptionResponse{OpenframeDiskEncryptionReplaced: replaced, Err: err}, nil
 }
 
-// OpenframeReplaceHostsDiskEncryption makes hostIDs the full set of the tenant's Windows hosts required to encrypt. A
+// OpenframeReplaceHostsDiskEncryption makes hostIDs the full set of the tenant's hosts required to encrypt. A
 // missing host_ids is refused, so that a request without them never lifts every host; an empty list lifts them all.
 func (svc *Service) OpenframeReplaceHostsDiskEncryption(ctx context.Context, hostIDs []uint, generation int64, maxLift *uint) (fleet.OpenframeDiskEncryptionReplaced, error) {
 	if err := svc.authorizeOpenframeDiskEncryption(ctx); err != nil {
@@ -82,7 +82,7 @@ func (svc *Service) OpenframeReplaceHostsDiskEncryption(ctx context.Context, hos
 		return fleet.OpenframeDiskEncryptionReplaced{}, ctxerr.Wrap(ctx, invalid)
 	}
 	replaced, err := svc.ds.OpenframeReplaceHostsDiskEncryption(ctx, hostIDs, generation, maxLift)
-	return replaced, ctxerr.Wrap(ctx, err, "replace the Windows hosts required to encrypt")
+	return replaced, ctxerr.Wrap(ctx, err, "replace the hosts required to encrypt")
 }
 
 func (svc *Service) authorizeOpenframeDiskEncryption(ctx context.Context) error {
@@ -99,10 +99,11 @@ func (svc *Service) authorizeOpenframeDiskEncryption(ctx context.Context) error 
 	return nil
 }
 
-// openframeDiskEncryptionConfigured replaces the team's setting with the host's own requirement for a Windows host in
-// OpenFrame mode. Read only for a host that could be told to encrypt.
+// openframeDiskEncryptionConfigured replaces the team's setting with the host's own requirement for a Windows or Mac
+// host in OpenFrame mode. Read only for a host that could be told to encrypt.
 func (svc *Service) openframeDiskEncryptionConfigured(ctx context.Context, host *fleet.Host, teamConfigured, connected bool) (bool, error) {
-	if !fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || host.FleetPlatform() != "windows" {
+	platform := host.FleetPlatform()
+	if !fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || (platform != "windows" && platform != "darwin") {
 		return teamConfigured, nil
 	}
 	if !connected {
@@ -112,7 +113,7 @@ func (svc *Service) openframeDiskEncryptionConfigured(ctx context.Context, host 
 	if err != nil {
 		return false, ctxerr.Wrap(ctx, err, "read the host's disk encryption requirement")
 	}
-	return asked.Required || asked.KeyReplaced, nil
+	return asked.Required || (platform == "windows" && asked.KeyReplaced), nil
 }
 
 // openframeAcceptsDiskEncryptionKey reports whether the host's key is stored. In OpenFrame mode the key of a Windows

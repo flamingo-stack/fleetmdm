@@ -355,6 +355,11 @@ func (ds *Datastore) CleanupDiskEncryptionKeysOnTeamChange(ctx context.Context, 
 }
 
 func cleanupDiskEncryptionKeysOnTeamChangeDB(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint, newTeamID *uint) error {
+	// >>> OPENFRAME(macos-disk-encryption): in OpenFrame mode a team is a tenant: the key never follows a host into another one — openframe/docs/macos-disk-encryption.md
+	if openframeWindowsDiskEncryptionEnabled(ctx) {
+		return ctxerr.Wrap(ctx, bulkDeleteHostDiskEncryptionKeysDB(ctx, tx, hostIDs), "delete the disk encryption keys on team change")
+	}
+	// <<< OPENFRAME(macos-disk-encryption)
 	// We are using Apple's encryption profile to determine if any hosts, including Windows and Linux, are encrypted.
 	// This is a safe assumption since encryption is enabled for the whole team.
 	_, err := getMDMAppleConfigProfileByTeamAndIdentifierDB(ctx, tx, newTeamID, mobileconfig.FleetFileVaultPayloadIdentifier)
