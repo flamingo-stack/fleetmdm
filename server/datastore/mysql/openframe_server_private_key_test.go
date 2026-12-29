@@ -32,12 +32,15 @@ type openframeFakeKeyWrapper struct {
 	denied     map[string]bool
 }
 
-func (w *openframeFakeKeyWrapper) Encrypt(_ context.Context, keyName string, plaintext []byte) ([]byte, error) {
+func (w *openframeFakeKeyWrapper) Encrypt(_ context.Context, keyName string, plaintext, aad []byte) ([]byte, error) {
 	w.encrypts.Add(1)
-	return append([]byte(keyName+"|"), plaintext...), nil
+	if w.denied[keyName] {
+		return nil, errors.New("permission denied on " + keyName)
+	}
+	return append(openframeFakeWrapPrefix(keyName, string(aad)), plaintext...), nil
 }
 
-func (w *openframeFakeKeyWrapper) Decrypt(_ context.Context, keyName string, ciphertext []byte) ([]byte, error) {
+func (w *openframeFakeKeyWrapper) Decrypt(_ context.Context, keyName string, ciphertext, aad []byte) ([]byte, error) {
 	w.decrypts.Add(1)
 	if w.decryptErr != nil {
 		return nil, w.decryptErr
@@ -45,11 +48,19 @@ func (w *openframeFakeKeyWrapper) Decrypt(_ context.Context, keyName string, cip
 	if w.denied[keyName] {
 		return nil, errors.New("permission denied on " + keyName)
 	}
-	prefix := []byte(keyName + "|")
+	prefix := openframeFakeWrapPrefix(keyName, string(aad))
 	if !bytes.HasPrefix(ciphertext, prefix) {
 		return nil, errors.New("wrapped with another key")
 	}
 	return bytes.Clone(ciphertext[len(prefix):]), nil
+}
+
+func openframeFakeWrapPrefix(keyName, aad string) []byte {
+	return []byte(keyName + "|" + aad + "|")
+}
+
+func openframeFakeServerKeyWrap(keyName, key string) []byte {
+	return append(openframeFakeWrapPrefix(keyName, openframeServerPrivateKeyAAD), key...)
 }
 
 func openframeFixedKey(key string) func() (string, error) {
@@ -90,7 +101,7 @@ func testOpenframeServerPrivateKeyCreatesAndReloads(t *testing.T, ds *Datastore)
 	require.EqualValues(t, 1, wrapper.encrypts.Load())
 
 	require.Equal(t, []openframeServerPrivateKeyRow{
-		{KMSKeyName: openframeTestKMSKey, WrappedKey: []byte(openframeTestKMSKey + "|first-key-0123456789abcdef0123456789")},
+		{KMSKeyName: openframeTestKMSKey, WrappedKey: openframeFakeServerKeyWrap(openframeTestKMSKey, "first-key-0123456789abcdef0123456789")},
 	}, openframeStoredServerPrivateKeyWraps(t, db))
 
 	key, err = OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, wrapper, openframeTestKMSKey, func() (string, error) {
@@ -120,8 +131,8 @@ func testOpenframeServerPrivateKeyAnotherKeyAddsItsWrap(t *testing.T, ds *Datast
 	require.NoError(t, err)
 	require.Equal(t, "key-a", key)
 	require.ElementsMatch(t, []openframeServerPrivateKeyRow{
-		{KMSKeyName: openframeTestKMSKey, WrappedKey: []byte(openframeTestKMSKey + "|key-a")},
-		{KMSKeyName: other, WrappedKey: []byte(other + "|key-a")},
+		{KMSKeyName: openframeTestKMSKey, WrappedKey: openframeFakeServerKeyWrap(openframeTestKMSKey, "key-a")},
+		{KMSKeyName: other, WrappedKey: openframeFakeServerKeyWrap(other, "key-a")},
 	}, openframeStoredServerPrivateKeyWraps(t, db))
 	require.Contains(t, logs.String(), "level=WARN")
 	require.Contains(t, logs.String(), "kms_key="+other)
@@ -233,7 +244,7 @@ func testOpenframeServerPrivateKeyConcurrentClustersAgree(t *testing.T, ds *Data
 	rows := openframeStoredServerPrivateKeyWraps(t, db)
 	require.Len(t, rows, clusters)
 	for _, row := range rows {
-		require.Equal(t, row.KMSKeyName+"|"+keys[0], string(row.WrappedKey))
+		require.Equal(t, openframeFakeServerKeyWrap(row.KMSKeyName, keys[0]), row.WrappedKey)
 	}
 }
 

@@ -21,8 +21,6 @@ import (
 	"google.golang.org/api/option"
 )
 
-const openframeServerPrivateKeyAAD = "openframe/fleet/server-private-key/v1"
-
 var openframeCRC32C = crc32.MakeTable(crc32.Castagnoli)
 
 func openframeServerPrivateKeyFromKMS(
@@ -67,12 +65,12 @@ type openframeCloudKMS struct {
 	maxElapsed time.Duration
 }
 
-func (k openframeCloudKMS) Encrypt(ctx context.Context, keyName string, plaintext []byte) ([]byte, error) {
+func (k openframeCloudKMS) Encrypt(ctx context.Context, keyName string, plaintext, aad []byte) ([]byte, error) {
 	req := &cloudkms.EncryptRequest{
 		Plaintext:                         base64.StdEncoding.EncodeToString(plaintext),
 		PlaintextCrc32c:                   openframeCRC32CValue(plaintext),
-		AdditionalAuthenticatedData:       base64.StdEncoding.EncodeToString([]byte(openframeServerPrivateKeyAAD)),
-		AdditionalAuthenticatedDataCrc32c: openframeCRC32CValue([]byte(openframeServerPrivateKeyAAD)),
+		AdditionalAuthenticatedData:       base64.StdEncoding.EncodeToString(aad),
+		AdditionalAuthenticatedDataCrc32c: openframeCRC32CValue(aad),
 	}
 	var ciphertext []byte
 	err := k.retry(ctx, func() error {
@@ -96,12 +94,12 @@ func (k openframeCloudKMS) Encrypt(ctx context.Context, keyName string, plaintex
 	return ciphertext, err
 }
 
-func (k openframeCloudKMS) Decrypt(ctx context.Context, keyName string, ciphertext []byte) ([]byte, error) {
+func (k openframeCloudKMS) Decrypt(ctx context.Context, keyName string, ciphertext, aad []byte) ([]byte, error) {
 	req := &cloudkms.DecryptRequest{
 		Ciphertext:                        base64.StdEncoding.EncodeToString(ciphertext),
 		CiphertextCrc32c:                  openframeCRC32CValue(ciphertext),
-		AdditionalAuthenticatedData:       base64.StdEncoding.EncodeToString([]byte(openframeServerPrivateKeyAAD)),
-		AdditionalAuthenticatedDataCrc32c: openframeCRC32CValue([]byte(openframeServerPrivateKeyAAD)),
+		AdditionalAuthenticatedData:       base64.StdEncoding.EncodeToString(aad),
+		AdditionalAuthenticatedDataCrc32c: openframeCRC32CValue(aad),
 	}
 	var plaintext []byte
 	err := k.retry(ctx, func() error {

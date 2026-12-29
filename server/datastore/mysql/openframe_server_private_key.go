@@ -15,11 +15,12 @@ import (
 )
 
 type OpenframeKeyWrapper interface {
-	Encrypt(ctx context.Context, keyName string, plaintext []byte) ([]byte, error)
-	Decrypt(ctx context.Context, keyName string, ciphertext []byte) ([]byte, error)
+	Encrypt(ctx context.Context, keyName string, plaintext, aad []byte) ([]byte, error)
+	Decrypt(ctx context.Context, keyName string, ciphertext, aad []byte) ([]byte, error)
 }
 
 const (
+	openframeServerPrivateKeyAAD                = "openframe/fleet/server-private-key/v1"
 	openframeServerPrivateKeyLockName           = "openframe_server_private_key"
 	openframeServerPrivateKeyLockTimeoutSeconds = 300
 )
@@ -101,7 +102,7 @@ func openframeLoadServerPrivateKeyLocked(
 		}
 	}
 
-	wrapped, err := wrapper.Encrypt(ctx, kmsKeyName, []byte(key))
+	wrapped, err := wrapper.Encrypt(ctx, kmsKeyName, []byte(key), []byte(openframeServerPrivateKeyAAD))
 	if err != nil {
 		return "", ctxerr.Wrapf(ctx, err, "wrapping server private key with %s", kmsKeyName)
 	}
@@ -144,7 +145,7 @@ func openframeUnwrapAnyServerPrivateKey(
 ) (string, string, error) {
 	errs := make([]error, 0, len(rows))
 	for i := range rows {
-		key, err := wrapper.Decrypt(ctx, rows[i].KMSKeyName, rows[i].WrappedKey)
+		key, err := wrapper.Decrypt(ctx, rows[i].KMSKeyName, rows[i].WrappedKey, []byte(openframeServerPrivateKeyAAD))
 		if err == nil {
 			return string(key), rows[i].KMSKeyName, nil
 		}
@@ -198,7 +199,7 @@ func openframeUnwrapServerPrivateKey(
 	wrapper OpenframeKeyWrapper,
 	row *openframeServerPrivateKeyRow,
 ) (string, error) {
-	key, err := wrapper.Decrypt(ctx, row.KMSKeyName, row.WrappedKey)
+	key, err := wrapper.Decrypt(ctx, row.KMSKeyName, row.WrappedKey, []byte(openframeServerPrivateKeyAAD))
 	if err != nil {
 		return "", ctxerr.Wrapf(ctx, err, "unwrapping server private key with %s", row.KMSKeyName)
 	}

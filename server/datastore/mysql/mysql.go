@@ -94,6 +94,8 @@ type Datastore struct {
 	// This key is used to encrypt sensitive data stored in the Fleet DB, for example MDM
 	// certificates and keys.
 	serverPrivateKey string
+
+	openframeTenantKeys *openframeTenantKeys // OPENFRAME(windows-wstep)
 }
 
 // WithPusher sets an APNs pusher for the datastore, used when activating

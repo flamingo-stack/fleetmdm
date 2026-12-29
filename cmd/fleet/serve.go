@@ -230,6 +230,8 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 	// Handle server private key configuration - either direct or via AWS Secrets Manager.
 	config.Server.Validate(initFatal)
 
+	config.Openframe.Validate(initFatal) // OPENFRAME(windows-wstep)
+
 	// Retrieve private key from AWS Secrets Manager if specified
 	if config.Server.PrivateKeySecretArn != "" {
 		privateKey, err := configpkg.RetrieveSecretsManagerSecret(
@@ -423,6 +425,9 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 			if err := openframeCheckWindowsWSTEP(&config); err != nil {
 				initFatal(err, "checking the Windows MDM WSTEP settings")
 			}
+		}
+		if err := openframeUseTenantKMSKeys(cmd.Context(), &config, mds, logger); err != nil {
+			initFatal(err, "setting up the tenants' Cloud KMS keys")
 		}
 		instanceSettings.ApplyTo(appCfg)
 	}

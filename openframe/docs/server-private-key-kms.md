@@ -37,6 +37,10 @@ holding the same server private key wrapped with that key.
 Migration `20261220000001` copies the row of the earlier single-row table `openframe_server_private_key`
 (migration `20261116000001`) into the new table. Fleet no longer reads or writes the old table.
 
+A tenant's Windows MDM key is not among these secrets: it is wrapped with the tenant's own Cloud KMS key, see
+[mysql-multitenancy-feature.md](mysql-multitenancy-feature.md). Only pairs stored before that change still
+need the server private key, until they move.
+
 Cloud KMS calls carry CRC32C checksums and a fixed additional authenticated data string, and are
 retried for up to a minute; 400, 401, 403, 404 and 412 answers fail at once. The key is never logged.
 
