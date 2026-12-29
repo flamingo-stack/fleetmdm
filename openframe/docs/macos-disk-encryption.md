@@ -37,6 +37,8 @@ isn't written, so it adds no binlog event.
 
 - `key_stored_at`: when the key was stored, while it can be decrypted and the disk is encrypted; otherwise NULL.
 - `client_error`, only for a required Mac without such a key:
+  - shared mode sends the enrolled Mac no profiles, because another host has its hardware uuid or it enrolled into another
+    tenant ("Profiles stay in the tenant" in [macos-enrollment.md](macos-enrollment.md));
   - the profile failed: Apple's error;
   - the profile is installed, the disk is encrypted and there is no key: FileVault was on before it was required;
   - the key can't be decrypted.

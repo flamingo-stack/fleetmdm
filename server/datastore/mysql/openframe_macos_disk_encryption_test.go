@@ -203,3 +203,51 @@ func TestOpenframeFileVaultKeyFollowsNoHostToAnotherTenant(t *testing.T) {
 	f.recordFileVault(t)
 	require.Nil(t, f.diskEncryptionRow(t, mac).KeyStoredAt)
 }
+
+func TestOpenframeFileVaultStaysInTheTenant(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	ctx := openframeSharedCtx(t.Context())
+	mac := f.enrolledMac(t, "mac-a", f.teamA.ID)
+	f.fileVaultProfile(t, f.teamA.ID)
+	f.fileVaultProfile(t, f.teamB.ID)
+	failure := func(h *fleet.Host) string { return f.diskEncryptionRow(t, h).ClientError }
+
+	f.requireFileVault(t, f.teamA.ID, true, mac)
+	installs, removes := f.reconcileApple(t, ctx)
+	require.Equal(t, map[string][]uint{mac.UUID: {f.teamA.ID}}, installs)
+	require.Empty(t, removes)
+	f.recordFileVault(t)
+	require.Empty(t, failure(mac))
+
+	twin := f.mac(t, "mac-a-twin", mac.UUID, f.teamB.ID)
+	f.requireFileVault(t, f.teamB.ID, true, twin)
+	f.fileVaultStatus(t, mac, fleet.MDMOperationTypeInstall, &fleet.MDMDeliveryVerified, "")
+	installs, removes = f.reconcileApple(t, ctx)
+	require.Empty(t, installs, "another tenant's profile never reaches the Mac")
+	require.Empty(t, removes)
+	f.recordFileVault(t)
+	require.Equal(t, openframeFileVaultNotOneMac, failure(mac))
+	require.Equal(t, openframeFileVaultNotOneMac, failure(twin), "not the status of the other tenant's profile")
+
+	require.NoError(t, f.ds.OpenframeRecordFileVaultResults(fleet.NewOpenframeModeContext(t.Context())))
+	require.Empty(t, failure(mac), "only shared mode skips a Mac")
+
+	f.exec(t, `UPDATE hosts SET uuid = 'uuid-other' WHERE id = ?`, twin.ID)
+	f.recordFileVault(t)
+	require.Empty(t, failure(mac))
+	require.Empty(t, failure(twin), "not enrolled in MDM")
+
+	for _, enrolledInto := range []*uint{&f.teamB.ID, nil} {
+		f.exec(t, `UPDATE nano_devices SET enroll_team_id = ? WHERE id = ?`, enrolledInto, mac.UUID)
+		f.recordFileVault(t)
+		require.Equal(t, openframeFileVaultNotOneMac, failure(mac))
+		f.exec(t, `UPDATE nano_devices SET enroll_team_id = ? WHERE id = ?`, f.teamA.ID, mac.UUID)
+		f.recordFileVault(t)
+		require.Empty(t, failure(mac))
+	}
+
+	f.requireFileVault(t, f.teamA.ID, false, mac)
+	f.exec(t, `UPDATE nano_devices SET enroll_team_id = NULL WHERE id = ?`, mac.UUID)
+	f.recordFileVault(t)
+	require.Empty(t, failure(mac), "nothing is asked of it any more")
+}

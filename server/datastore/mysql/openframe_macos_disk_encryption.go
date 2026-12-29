@@ -24,6 +24,8 @@ const (
 	openframeFileVaultKeyUnreadable = "The recovery key the Mac sent can't be decrypted. " +
 		"Create a new recovery key on the Mac: sudo fdesetup changerecovery -personal"
 	openframeFileVaultProfileFailed = "FileVault can't be turned on: "
+	openframeFileVaultNotOneMac     = openframeFileVaultProfileFailed + "the hardware UUID doesn't identify one Mac. " +
+		"Delete a duplicate host, e.g. one left from a reinstall, or turn MDM off and on again on the Mac."
 )
 
 const openframeFileVaultResultsBatchSize = 1000
@@ -103,6 +105,7 @@ func (ds *Datastore) OpenframeRecordFileVaultResults(ctx context.Context) error 
 		SELECT host_id, team_id, key_stored_at, client_error FROM (
 			SELECT known.*, CASE
 				WHEN required = 0 OR key_stored_at IS NOT NULL THEN ''
+				WHEN not_one_mac THEN ?
 				WHEN profile_status = 'failed' THEN LEFT(CONCAT(?, profile_detail), 255)
 				WHEN profile_status IS NULL OR profile_status NOT IN ('verifying', 'verified') THEN ''
 				WHEN encrypted = 0 OR decryptable IS NULL OR decryptable = 1 THEN ''
@@ -115,6 +118,7 @@ func (ds *Datastore) OpenframeRecordFileVaultResults(ctx context.Context) error 
 					hdek.base64_encrypted, hdek.decryptable, COALESCE(hd.encrypted, 1) AS encrypted,
 					IF(hdek.decryptable = 1 AND hdek.base64_encrypted != '' AND COALESCE(hd.encrypted, 1) = 1,
 						hdek.updated_at, NULL) AS key_stored_at,
+					? AND ne.id IS NOT NULL AND (`+openframeAppleDeviceOfOneHost+`) IS NOT TRUE AS not_one_mac,
 					hmap.status AS profile_status, COALESCE(hmap.detail, '') AS profile_detail
 				FROM openframe_host_disk_encryption ohde
 				JOIN hosts h ON h.id = ohde.host_id AND h.team_id <=> ohde.team_id
@@ -122,13 +126,16 @@ func (ds *Datastore) OpenframeRecordFileVaultResults(ctx context.Context) error 
 				LEFT JOIN host_disks hd ON hd.host_id = h.id
 				LEFT JOIN host_mdm_apple_profiles hmap ON hmap.host_uuid = h.uuid AND hmap.profile_identifier = ?
 					AND hmap.operation_type = 'install'
+				LEFT JOIN nano_enrollments ne ON ne.id = h.uuid AND ne.enabled = 1
+				LEFT JOIN nano_devices nd ON nd.id = ne.device_id
 				WHERE h.platform = 'darwin'
 			) known
 		) result
 		WHERE NOT (key_stored_at <=> recorded_key_stored_at) OR client_error != recorded_client_error
 		ORDER BY host_id
 		LIMIT ?`,
-		openframeFileVaultProfileFailed, openframeFileVaultKeyMissing, openframeFileVaultKeyUnreadable,
+		openframeFileVaultNotOneMac, openframeFileVaultProfileFailed, openframeFileVaultKeyMissing, openframeFileVaultKeyUnreadable,
+		openframeSharedMode(ctx),
 		mobileconfig.FleetFileVaultPayloadIdentifier, openframeFileVaultResultsBatchSize)
 	if err != nil {
 		return ctxerr.Wrap(ctx, err, "select the changed FileVault results")
