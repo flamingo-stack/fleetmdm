@@ -349,8 +349,9 @@ func (w *windowsMDMSyncConfigReceiver) attemptSync() {
 	go func() {
 		defer w.mu.Unlock()
 		if err := fn(); err != nil {
-			// lastRun is intentionally not updated on failure, so the next config poll retries while the command is still queued (matches the
-			// enrollment receiver's behavior).
+			// >>> OPENFRAME(agent-windows-mdm-retry): the enrollment receiver no longer does the same — openframe/docs/agent-windows-mdm-retry.md
+			// lastRun is intentionally not updated on failure, so the next config poll retries while the command is still queued.
+			// <<< OPENFRAME(agent-windows-mdm-retry)
 			log.Info().Err(err).Msg("triggering on-demand Windows MDM sync failed")
 			return
 		}
