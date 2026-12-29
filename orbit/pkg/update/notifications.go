@@ -151,6 +151,9 @@ type windowsMDMEnrollmentConfigReceiver struct {
 	openframeEnrollRetry   openframeMDMRetry
 	openframeUnenrollRetry openframeMDMRetry
 	// <<< OPENFRAME(agent-windows-mdm-retry)
+	// >>> OPENFRAME(agent-windows-mdm-session): when the log last said that no user session is active — openframe/docs/agent-windows-mdm-session.md
+	openframeNoSessionLoggedAt time.Time
+	// <<< OPENFRAME(agent-windows-mdm-session)
 }
 
 type OrbitNodeKeyGetter interface {
@@ -227,6 +230,12 @@ func (w *windowsMDMEnrollmentConfigReceiver) attemptEnrollment(notifs fleet.Orbi
 			OrbitNodeKey: nodeKey,
 		}
 		if err := fn(args); err != nil {
+			// >>> OPENFRAME(agent-windows-mdm-session): not a failure, the next config poll checks again — openframe/docs/agent-windows-mdm-session.md
+			if errors.Is(err, errOpenframeNoActiveSession) {
+				w.openframeLogNoSession()
+				return
+			}
+			// <<< OPENFRAME(agent-windows-mdm-session)
 			if errors.Is(err, errIsWindowsServer) {
 				w.isWindowsServer = true
 				log.Info().Msg("device is a Windows Server, skipping enrollment")
