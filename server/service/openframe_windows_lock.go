@@ -26,6 +26,8 @@ import (
 var (
 	errOpenframeLockNoKey = fleet.NewInvalidArgumentError("host_id",
 		"Lock needs BitLocker. Fleet has no recovery key it can read for this PC, so a locked PC couldn't be started again.")
+	errOpenframeLockPending = fleet.NewInvalidArgumentError("host_id",
+		"Host has pending lock request. The host will lock when it comes online.")
 	errOpenframeLockNoScripts = fleet.NewInvalidArgumentError("host_id",
 		"Can't lock the host because fleetd doesn't run scripts on it.")
 	errOpenframeLockKeyReplaced = fleet.NewInvalidArgumentError("host_id",
@@ -66,17 +68,8 @@ func (svc *Service) OpenframeLockWindowsHost(ctx context.Context, hostID uint, m
 	if err != nil {
 		return false, ctxerr.Wrap(ctx, err, "get host lock/wipe status")
 	}
-	switch {
-	case lockWipe.IsPendingLock():
-		return false, ctxerr.Wrap(ctx, fleet.NewInvalidArgumentError("host_id", "Host has pending lock request. The host will lock when it comes online."))
-	case lockWipe.IsPendingUnlock():
-		return false, ctxerr.Wrap(ctx, fleet.NewInvalidArgumentError("host_id", "Host has pending unlock request. Host cannot be locked again until unlock is complete."))
-	case lockWipe.IsPendingWipe():
-		return false, ctxerr.Wrap(ctx, fleet.NewInvalidArgumentError("host_id", "Host has pending wipe request. The host will be wiped when it comes online."))
-	case lockWipe.IsLocked():
-		return false, ctxerr.Wrap(ctx, fleet.NewInvalidArgumentError("host_id", "Host is already locked."))
-	case lockWipe.IsWiped():
-		return false, ctxerr.Wrap(ctx, fleet.NewInvalidArgumentError("host_id", "Host is already wiped.").WithStatus(http.StatusConflict))
+	if err := openframeRefuseLock(lockWipe); err != nil {
+		return false, ctxerr.Wrap(ctx, err)
 	}
 
 	keyHash, err := svc.openframeWindowsRecoveryKeyHash(ctx, host)
@@ -103,6 +96,23 @@ func (svc *Service) OpenframeLockWindowsHost(ctx context.Context, hostID uint, m
 		return false, ctxerr.Wrap(ctx, err, "create activity for lock host request")
 	}
 	return true, nil
+}
+
+// openframeRefuseLock returns why a host in this state can't be locked, nil if it can.
+func openframeRefuseLock(lockWipe *fleet.HostLockWipeStatus) error {
+	switch {
+	case lockWipe.IsPendingLock():
+		return errOpenframeLockPending
+	case lockWipe.IsPendingUnlock():
+		return fleet.NewInvalidArgumentError("host_id", "Host has pending unlock request. Host cannot be locked again until unlock is complete.")
+	case lockWipe.IsPendingWipe():
+		return fleet.NewInvalidArgumentError("host_id", "Host has pending wipe request. The host will be wiped when it comes online.")
+	case lockWipe.IsLocked():
+		return fleet.NewInvalidArgumentError("host_id", "Host is already locked.")
+	case lockWipe.IsWiped():
+		return fleet.NewInvalidArgumentError("host_id", "Host is already wiped.").WithStatus(http.StatusConflict)
+	}
+	return nil
 }
 
 func openframeValidateWindowsLockMessage(message string) error {

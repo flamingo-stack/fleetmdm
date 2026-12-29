@@ -907,6 +907,9 @@ func (svc *Service) getMDMCommandResults(ctx context.Context, commandUUID string
 	if err != nil {
 		return nil, err
 	}
+	// >>> OPENFRAME(macos-lock): no unlock PIN in command results — openframe/docs/macos-lock.md
+	openframeHideLockPIN(ctx, results)
+	// <<< OPENFRAME(macos-lock)
 
 	return results, nil
 }

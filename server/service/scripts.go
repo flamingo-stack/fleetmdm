@@ -1224,6 +1224,17 @@ func lockHostEndpoint(ctx context.Context, request interface{}, svc fleet.Servic
 		}
 	}
 	// <<< OPENFRAME(windows-lock)
+	// >>> OPENFRAME(macos-lock): Fleet Free locks a Mac over MDM — openframe/docs/macos-lock.md
+	if fleet.OpenframeMacOSLockEnabled(ctx) {
+		locked, err := svc.OpenframeLockMacOSHost(ctx, req.HostID, req.OpenframeMessage)
+		if err != nil {
+			return fleet.LockHostResponse{Err: err}, nil
+		}
+		if locked {
+			return &fleet.LockHostResponse{DeviceStatus: fleet.DeviceStatusUnlocked, PendingAction: fleet.PendingActionLock}, nil
+		}
+	}
+	// <<< OPENFRAME(macos-lock)
 	unlockPIN, err := svc.LockHost(ctx, req.HostID, req.ViewPin)
 	if err != nil {
 		return fleet.LockHostResponse{Err: err}, nil
@@ -1251,6 +1262,19 @@ func (svc *Service) LockHost(ctx context.Context, _ uint, _ bool) (string, error
 
 func unlockHostEndpoint(ctx context.Context, request interface{}, svc fleet.Service) (fleet.Errorer, error) {
 	req := request.(*fleet.UnlockHostRequest)
+	// >>> OPENFRAME(macos-lock): Fleet Free gives out the PIN that unlocks a Mac — openframe/docs/macos-lock.md
+	if fleet.OpenframeMacOSLockEnabled(ctx) {
+		status, err := svc.OpenframeReadMacOSUnlockPIN(ctx, req.HostID)
+		if err != nil {
+			return fleet.UnlockHostResponse{Err: err}, nil
+		}
+		if status != nil {
+			return fleet.UnlockHostResponse{
+				HostID: &req.HostID, UnlockPIN: status.UnlockPIN, DeviceStatus: status.DeviceStatus(), PendingAction: status.PendingAction(),
+			}, nil
+		}
+	}
+	// <<< OPENFRAME(macos-lock)
 	pin, err := svc.UnlockHost(ctx, req.HostID)
 	if err != nil {
 		return fleet.UnlockHostResponse{Err: err}, nil

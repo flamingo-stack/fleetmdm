@@ -5,8 +5,8 @@ is a hard lock with BitLocker: the system drive is forced into recovery and the 
 recovery screen. It starts again only with the drive's recovery key, which Fleet holds. There is no unlock command:
 someone types the key at the PC, and Fleet notices when the PC checks in again.
 
-Only in OpenFrame mode (`FLEET_OPENFRAME_MODE`) or shared mode, and only for Windows hosts; otherwise the request goes
-to upstream's `LockHost` (402 on Free).
+Only in OpenFrame mode (`FLEET_OPENFRAME_MODE`) or shared mode, and only for Windows hosts; Macs have their own lock
+([macos-lock.md](macos-lock.md)), any other request goes to upstream's `LockHost` (402 on Free).
 
 ## Request
 

@@ -894,6 +894,12 @@ type OpenframeLockWindowsHostViaScriptFunc func(ctx context.Context, request *fl
 
 type OpenframeReplaceWindowsRecoveryKeyFunc func(ctx context.Context, hostID uint) error
 
+type OpenframeMacOSLockReachesHostFunc func(ctx context.Context, hostID uint) (bool, error)
+
+type OpenframeMacOSHostsPendingLockFunc func(ctx context.Context, hostUUID string, commandUUID string) ([]*fleet.Host, error)
+
+type OpenframeUnlockMacOSHostsFunc func(ctx context.Context, hostUUID string) ([]*fleet.Host, error)
+
 type OpenframeRefuseSharedHardwareUUIDFunc func(ctx context.Context, hostID uint, hardwareUUID string) error
 
 type UpdateHostFunc func(ctx context.Context, host *fleet.Host) error
@@ -3493,6 +3499,15 @@ type DataStore struct {
 
 	OpenframeReplaceWindowsRecoveryKeyFunc        OpenframeReplaceWindowsRecoveryKeyFunc
 	OpenframeReplaceWindowsRecoveryKeyFuncInvoked bool
+
+	OpenframeMacOSLockReachesHostFunc        OpenframeMacOSLockReachesHostFunc
+	OpenframeMacOSLockReachesHostFuncInvoked bool
+
+	OpenframeMacOSHostsPendingLockFunc        OpenframeMacOSHostsPendingLockFunc
+	OpenframeMacOSHostsPendingLockFuncInvoked bool
+
+	OpenframeUnlockMacOSHostsFunc        OpenframeUnlockMacOSHostsFunc
+	OpenframeUnlockMacOSHostsFuncInvoked bool
 
 	OpenframeRefuseSharedHardwareUUIDFunc        OpenframeRefuseSharedHardwareUUIDFunc
 	OpenframeRefuseSharedHardwareUUIDFuncInvoked bool
@@ -8481,6 +8496,27 @@ func (s *DataStore) OpenframeReplaceWindowsRecoveryKey(ctx context.Context, host
 	s.OpenframeReplaceWindowsRecoveryKeyFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeReplaceWindowsRecoveryKeyFunc(ctx, hostID)
+}
+
+func (s *DataStore) OpenframeMacOSLockReachesHost(ctx context.Context, hostID uint) (bool, error) {
+	s.mu.Lock()
+	s.OpenframeMacOSLockReachesHostFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeMacOSLockReachesHostFunc(ctx, hostID)
+}
+
+func (s *DataStore) OpenframeMacOSHostsPendingLock(ctx context.Context, hostUUID string, commandUUID string) ([]*fleet.Host, error) {
+	s.mu.Lock()
+	s.OpenframeMacOSHostsPendingLockFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeMacOSHostsPendingLockFunc(ctx, hostUUID, commandUUID)
+}
+
+func (s *DataStore) OpenframeUnlockMacOSHosts(ctx context.Context, hostUUID string) ([]*fleet.Host, error) {
+	s.mu.Lock()
+	s.OpenframeUnlockMacOSHostsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeUnlockMacOSHostsFunc(ctx, hostUUID)
 }
 
 func (s *DataStore) OpenframeRefuseSharedHardwareUUID(ctx context.Context, hostID uint, hardwareUUID string) error {

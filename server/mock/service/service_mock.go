@@ -792,6 +792,10 @@ type OpenframeReplaceHostsDiskEncryptionFunc func(ctx context.Context, hostIDs [
 
 type OpenframeLockWindowsHostFunc func(ctx context.Context, hostID uint, message string) (bool, error)
 
+type OpenframeLockMacOSHostFunc func(ctx context.Context, hostID uint, message string) (bool, error)
+
+type OpenframeReadMacOSUnlockPINFunc func(ctx context.Context, hostID uint) (*fleet.HostLockWipeStatus, error)
+
 type NewMDMUnsupportedConfigProfileFunc func(ctx context.Context, teamID uint, filename string) error
 
 type NewMDMInvalidJSONConfigProfileFunc func(ctx context.Context, teamID uint, err error) error
@@ -2142,6 +2146,12 @@ type Service struct {
 
 	OpenframeLockWindowsHostFunc        OpenframeLockWindowsHostFunc
 	OpenframeLockWindowsHostFuncInvoked bool
+
+	OpenframeLockMacOSHostFunc        OpenframeLockMacOSHostFunc
+	OpenframeLockMacOSHostFuncInvoked bool
+
+	OpenframeReadMacOSUnlockPINFunc        OpenframeReadMacOSUnlockPINFunc
+	OpenframeReadMacOSUnlockPINFuncInvoked bool
 
 	NewMDMUnsupportedConfigProfileFunc        NewMDMUnsupportedConfigProfileFunc
 	NewMDMUnsupportedConfigProfileFuncInvoked bool
@@ -5134,6 +5144,20 @@ func (s *Service) OpenframeLockWindowsHost(ctx context.Context, hostID uint, mes
 	s.OpenframeLockWindowsHostFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeLockWindowsHostFunc(ctx, hostID, message)
+}
+
+func (s *Service) OpenframeLockMacOSHost(ctx context.Context, hostID uint, message string) (bool, error) {
+	s.mu.Lock()
+	s.OpenframeLockMacOSHostFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeLockMacOSHostFunc(ctx, hostID, message)
+}
+
+func (s *Service) OpenframeReadMacOSUnlockPIN(ctx context.Context, hostID uint) (*fleet.HostLockWipeStatus, error) {
+	s.mu.Lock()
+	s.OpenframeReadMacOSUnlockPINFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeReadMacOSUnlockPINFunc(ctx, hostID)
 }
 
 func (s *Service) NewMDMUnsupportedConfigProfile(ctx context.Context, teamID uint, filename string) error {
