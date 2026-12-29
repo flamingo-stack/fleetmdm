@@ -4,6 +4,7 @@ package mysql
 
 import (
 	"context"
+	"strings"
 
 	"github.com/fleetdm/fleet/v4/server/contexts/ctxerr"
 	"github.com/jmoiron/sqlx"
@@ -83,6 +84,23 @@ func (ds *Datastore) OpenframeAppleEnrollmentTeams(ctx context.Context, hostUUID
 		teams[row.ID] = row.TeamID
 	}
 	return teams, nil
+}
+
+const openframeAppleReconcileDeviceJoin = `ON nd.id = ne.device_id`
+
+// openframeAppleReconcileHostsStmt keeps the Apple profile and declaration reconcilers, in shared mode, on hosts whose
+// device enrolled into their own tenant and whose uuid no other host has: commands and profile statuses are keyed by
+// the uuid alone.
+func openframeAppleReconcileHostsStmt(ctx context.Context, stmt string) (string, error) {
+	if !openframeSharedMode(ctx) {
+		return stmt, nil
+	}
+	if strings.Count(stmt, openframeAppleReconcileDeviceJoin) != 1 {
+		return "", ctxerr.New(ctx, "the Apple reconcile host query changed: re-apply the tenant fence")
+	}
+	return strings.Replace(stmt, openframeAppleReconcileDeviceJoin, openframeAppleReconcileDeviceJoin+`
+			AND nd.enroll_team_id = h.team_id
+			AND NOT EXISTS (SELECT 1 FROM hosts oh WHERE oh.uuid = h.uuid AND oh.id <> h.id)`, 1), nil
 }
 
 // <<< OPENFRAME(macos-enrollment)

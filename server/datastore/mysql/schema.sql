@@ -2427,6 +2427,17 @@ CREATE TABLE `openframe_team_disk_encryption` (
 /*!40101 SET character_set_client = @saved_cs_client */;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!50503 SET character_set_client = utf8mb4 */;
+CREATE TABLE `openframe_windows_wstep` (
+  `team_id` int unsigned NOT NULL,
+  `certificate` blob NOT NULL,
+  `kms_key_name` varchar(512) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `wrapped_key` varbinary(8192) NOT NULL,
+  `created_at` timestamp(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (`team_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!50503 SET character_set_client = utf8mb4 */;
 CREATE TABLE `operating_system_version_vulnerabilities` (
   `id` bigint unsigned NOT NULL AUTO_INCREMENT,
   `os_version_id` int unsigned NOT NULL,

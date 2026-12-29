@@ -530,6 +530,28 @@ func TestMigrateOpenframeDiskEncryptionGeneration(t *testing.T) {
 	require.Contains(t, showCreate("openframe_host_disk_encryption"), index)
 }
 
+func TestMigrateOpenframeWindowsWSTEP(t *testing.T) {
+	ds := CreateMySQLDS(t)
+	ctx := t.Context()
+	db := ds.writer(ctx)
+	showCreate := func() string {
+		var row struct {
+			Table  string `db:"Table"`
+			Create string `db:"Create Table"`
+		}
+		require.NoError(t, sqlx.GetContext(ctx, db, &row, `SHOW CREATE TABLE openframe_windows_wstep`))
+		return row.Create
+	}
+	fromSchema := showCreate()
+
+	_, err := db.ExecContext(ctx, `DROP TABLE openframe_windows_wstep`)
+	require.NoError(t, err)
+	require.NoError(t, ds.MigrateOpenframe(ctx))
+	require.NoError(t, ds.MigrateOpenframe(ctx))
+
+	require.Equal(t, fromSchema, showCreate())
+}
+
 func TestMigrateOpenframeDiskEncryptionKeyProtectorID(t *testing.T) {
 	ds := CreateMySQLDS(t)
 	ctx := t.Context()

@@ -2,10 +2,13 @@
 package mysql
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/fleetdm/fleet/v4/server/fleet"
+	apple_mdm "github.com/fleetdm/fleet/v4/server/mdm/apple"
+	"github.com/fleetdm/fleet/v4/server/mdm/apple/mobileconfig"
 	"github.com/stretchr/testify/require"
 )
 
@@ -119,4 +122,91 @@ func TestOpenframeAppleEnrollmentTeams(t *testing.T) {
 	teams, err = f.ds.OpenframeAppleEnrollmentTeams(t.Context(), nil)
 	require.NoError(t, err)
 	require.Empty(t, teams)
+}
+
+func (f *openframeWindowsMDMFixture) fleetdProfiles(t *testing.T) {
+	for _, team := range []*fleet.Team{f.teamA, f.teamB} {
+		require.NoError(t, f.ds.BulkUpsertMDMAppleConfigProfiles(t.Context(), []*fleet.MDMAppleConfigProfile{{
+			TeamID: &team.ID, Identifier: mobileconfig.FleetdConfigPayloadIdentifier, Name: "Fleetd configuration",
+			Scope: fleet.PayloadScopeSystem, Mobileconfig: []byte("<?xml " + team.Name),
+		}}))
+	}
+}
+
+// reconcileApple computes what one run of the Apple profile schedule would send, by device uuid and the profile's team.
+func (f *openframeWindowsMDMFixture) reconcileApple(t *testing.T, ctx context.Context) (toInstall, toRemove map[string][]uint) {
+	hosts, profiles, labels, current, err := f.ds.GetAppleProfileReconcileSnapshot(ctx, "", 100)
+	require.NoError(t, err)
+	byTeam, teamOf := make(map[uint][]*fleet.AppleProfileForReconcile), make(map[string]uint)
+	for _, p := range profiles {
+		byTeam[p.TeamID] = append(byTeam[p.TeamID], p)
+		teamOf[p.ProfileUUID] = p.TeamID
+	}
+	install, remove := apple_mdm.ComputeReconcileDeltas(hosts, labels, current, byTeam, nil)
+	teams := func(payloads []*fleet.MDMAppleProfilePayload) map[string][]uint {
+		got := make(map[string][]uint)
+		for _, p := range payloads {
+			got[p.HostUUID] = append(got[p.HostUUID], teamOf[p.ProfileUUID])
+		}
+		return got
+	}
+	return teams(install), teams(remove)
+}
+
+func TestOpenframeAppleProfilesStayInTheTenant(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	ctx := openframeSharedCtx(t.Context())
+	a, b := f.enrolledMac(t, "mac-a", f.teamA.ID), f.enrolledMac(t, "mac-b", f.teamB.ID)
+	f.fleetdProfiles(t)
+
+	installs, removes := f.reconcileApple(t, ctx)
+	require.Equal(t, map[string][]uint{a.UUID: {f.teamA.ID}, b.UUID: {f.teamB.ID}}, installs)
+	require.Empty(t, removes)
+
+	twin := f.mac(t, "mac-a-twin", a.UUID, f.teamB.ID)
+	installs, removes = f.reconcileApple(t, ctx)
+	require.Equal(t, map[string][]uint{b.UUID: {f.teamB.ID}}, installs, "nothing for a Mac whose uuid another tenant's host has")
+	require.Empty(t, removes)
+	host, err := f.ds.GetAppleMDMHostForReconcile(ctx, a.UUID)
+	require.NoError(t, err)
+	require.Nil(t, host)
+
+	installs, _ = f.reconcileApple(t, t.Context())
+	require.ElementsMatch(t, []uint{f.teamA.ID, f.teamB.ID}, installs[a.UUID], "outside shared mode as upstream")
+
+	f.exec(t, `UPDATE hosts SET team_id = ? WHERE id = ?`, f.teamA.ID, twin.ID)
+	installs, _ = f.reconcileApple(t, ctx)
+	require.NotContains(t, installs, a.UUID, "two hosts of one tenant can't share the device either")
+
+	f.exec(t, `UPDATE hosts SET uuid = 'uuid-other' WHERE id = ?`, twin.ID)
+	host, err = f.ds.GetAppleMDMHostForReconcile(ctx, a.UUID)
+	require.NoError(t, err)
+	require.NotNil(t, host)
+	require.Equal(t, a.ID, host.HostID)
+}
+
+func TestOpenframeAppleProfilesNeedTheTenantsEnrollment(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	ctx := openframeSharedCtx(t.Context())
+	mac := f.enrolledMac(t, "mac-a", f.teamA.ID)
+	f.fleetdProfiles(t)
+
+	for _, enrolledInto := range []*uint{&f.teamB.ID, nil} {
+		f.exec(t, `UPDATE nano_devices SET enroll_team_id = ? WHERE id = ?`, enrolledInto, mac.UUID)
+		installs, removes := f.reconcileApple(t, ctx)
+		require.Empty(t, installs)
+		require.Empty(t, removes)
+		host, err := f.ds.GetAppleMDMHostForReconcile(ctx, mac.UUID)
+		require.NoError(t, err)
+		require.Nil(t, host)
+	}
+}
+
+func TestOpenframeAppleReconcileHostsStmt(t *testing.T) {
+	stmt, err := openframeAppleReconcileHostsStmt(t.Context(), "SELECT 1")
+	require.NoError(t, err)
+	require.Equal(t, "SELECT 1", stmt)
+
+	_, err = openframeAppleReconcileHostsStmt(openframeSharedCtx(t.Context()), "SELECT 1")
+	require.ErrorContains(t, err, "re-apply the tenant fence")
 }
