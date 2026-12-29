@@ -210,6 +210,44 @@ func TestOpenframeMacOSWipeDelivery(t *testing.T) {
 	}
 }
 
+func TestOpenframeMacOSWipeCanceledSendsNextCommand(t *testing.T) {
+	command := func(uuid, requestType string) *mdm.CommandWithSubtype {
+		cmd := &mdm.CommandWithSubtype{Command: mdm.Command{CommandUUID: uuid}}
+		cmd.Command.Command.RequestType = requestType
+		return cmd
+	}
+	profile := command("command-2", "InstallProfile")
+	for name, c := range map[string]struct {
+		queue []*mdm.CommandWithSubtype
+		want  *mdm.CommandWithSubtype
+	}{
+		"next command is sent":        {queue: []*mdm.CommandWithSubtype{command("command-1", "EraseDevice"), profile}, want: profile},
+		"queue is empty":              {queue: []*mdm.CommandWithSubtype{command("command-1", "EraseDevice"), nil}},
+		"canceled wipe is read again": {queue: []*mdm.CommandWithSubtype{command("command-1", "EraseDevice"), command("command-1", "EraseDevice")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc, ds, _ := newOpenframeMacOSWipeCheckin(t)
+			checks := 0
+			ds.OpenframeCheckMacOSWipeDeliveryFunc = func(context.Context, string, string) (bool, []*fleet.Host, error) {
+				checks++
+				return false, nil, nil
+			}
+			reads := 0
+			store := &mdmmock.MDMAppleStore{}
+			store.RetrieveNextCommandFunc = func(*mdm.Request, bool) (*mdm.CommandWithSubtype, error) {
+				reads++
+				return c.queue[reads-1], nil
+			}
+			ctx := fleet.NewOpenframeModeContext(t.Context())
+			got, err := openframeCheckMacOSWipes(store, svc).RetrieveNextCommand(&mdm.Request{Context: ctx, EnrollID: &mdm.EnrollID{ID: "uuid-1"}}, false)
+			require.NoError(t, err)
+			require.Equal(t, c.want, got)
+			require.Equal(t, 1, checks)
+			require.Equal(t, 2, reads)
+		})
+	}
+}
+
 func TestOpenframeMacOSCommandsLostWithEnrollment(t *testing.T) {
 	stop := errors.New("nothing else runs in this test")
 	host := &fleet.Host{ID: 1, UUID: "uuid-1", Hostname: "mac-1", Platform: "darwin"}

@@ -135,21 +135,27 @@ func openframeCheckMacOSWipes(store fleet.MDMAppleStore, svc nanomdm_service.Che
 }
 
 // RetrieveNextCommand leaves out a wipe that may not be sent any more, e.g. one whose host was deleted or whose hardware
-// UUID another tenant's host has by now: a wipe can't be undone.
+// UUID another tenant's host has by now: a wipe can't be undone. The Mac gets the next command of its queue instead.
 func (s *openframeMacOSWipeStore) RetrieveNextCommand(r *mdm.Request, skipNotNow bool) (*mdm.CommandWithSubtype, error) {
-	cmd, err := s.MDMAppleStore.RetrieveNextCommand(r, skipNotNow)
-	if err != nil || cmd == nil || cmd.Command.Command.RequestType != openframeEraseDeviceRequestType || !fleet.OpenframeMacOSWipeEnabled(r.Context) {
-		return cmd, err
+	canceledUUID := ""
+	for {
+		cmd, err := s.MDMAppleStore.RetrieveNextCommand(r, skipNotNow)
+		if err != nil || cmd == nil || cmd.Command.Command.RequestType != openframeEraseDeviceRequestType || !fleet.OpenframeMacOSWipeEnabled(r.Context) {
+			return cmd, err
+		}
+		if cmd.CommandUUID == canceledUUID {
+			return nil, nil
+		}
+		send, canceled, err := s.svc.ds.OpenframeCheckMacOSWipeDelivery(r.Context, r.ID, cmd.CommandUUID)
+		if err != nil {
+			return nil, ctxerr.Wrap(r.Context, err, "check a wipe before it is sent")
+		}
+		if send {
+			return cmd, nil
+		}
+		s.svc.openframeRecordMacOSWipesFailed(r.Context, canceled, openframeMacOSWipeNotOneDevice)
+		canceledUUID = cmd.CommandUUID
 	}
-	send, canceled, err := s.svc.ds.OpenframeCheckMacOSWipeDelivery(r.Context, r.ID, cmd.CommandUUID)
-	if err != nil {
-		return nil, ctxerr.Wrap(r.Context, err, "check a wipe before it is sent")
-	}
-	if send {
-		return cmd, nil
-	}
-	s.svc.openframeRecordMacOSWipesFailed(r.Context, canceled, openframeMacOSWipeNotOneDevice)
-	return nil, nil
 }
 
 // <<< OPENFRAME(macos-wipe)

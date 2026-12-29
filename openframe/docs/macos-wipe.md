@@ -32,7 +32,7 @@ shared mode, the device's MDM enrollment records the host's tenant, as for the l
 
 Before it is sent, a wipe is checked again on the primary (`OpenframeCheckMacOSWipeDelivery`, from the store nanomdm takes
 the next command from). It is sent only while a host still has it recorded and the UUID still names that one host.
-Otherwise it is dequeued, cleared on the host and recorded as `failed_wipe`; it never comes back on its own. So a tenant
+Otherwise it is dequeued, cleared on the host and recorded as `failed_wipe`; it never comes back on its own. The Mac gets the next command of its queue in the same check-in. So a tenant
 that knows another's hardware UUID can block or cancel its wipe by enrolling a host with it, as on Windows: a wipe can't
 be undone.
 
