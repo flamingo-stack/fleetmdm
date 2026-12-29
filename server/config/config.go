@@ -704,6 +704,7 @@ type KafkaConfig struct {
 
 type OpenframeConfig struct {
 	KafkaResultLog OpenframeKafkaResultLogConfig `json:"kafka_result_log" yaml:"kafka_result_log"`
+	TenantKMSKey   string                        `json:"tenant_kms_key" yaml:"tenant_kms_key"` // OPENFRAME(windows-wstep): the Cloud KMS key that wraps the tenants' WSTEP keys — openframe/docs/mysql-multitenancy-feature.md
 }
 
 type OpenframeKafkaResultLogConfig struct {
@@ -1717,6 +1718,7 @@ func (man Manager) addConfigs() {
 	man.addConfigBool("kafka.idempotent_writes", false, "Kafka idempotent writes; when on, a record already sent to Kafka is not failed by the timeout")
 	man.addConfigBool("openframe.kafka_result_log.enabled", false, "Enable the native Kafka log plugin (osquery log plugin value kafka)")
 	// <<< OPENFRAME(kafka-result-log)
+	man.addConfigString("openframe.tenant_kms_key", "", "Cloud KMS key name that wraps the tenants' Windows MDM WSTEP keys, optionally with {tenantId} in place of the tenant uuid; defaults to server.private_key_kms_key") // OPENFRAME(windows-wstep): the Cloud KMS key that wraps the tenants' WSTEP keys — openframe/docs/mysql-multitenancy-feature.md
 
 	// NATS
 	man.addConfigString("nats.status_subject", "", "NATS subject for status logs")
@@ -2113,6 +2115,7 @@ func (man Manager) LoadConfig() FleetConfig {
 			KafkaResultLog: OpenframeKafkaResultLogConfig{
 				Enabled: man.getConfigBool("openframe.kafka_result_log.enabled"),
 			},
+			TenantKMSKey: man.getConfigString("openframe.tenant_kms_key"), // OPENFRAME(windows-wstep): the Cloud KMS key that wraps the tenants' WSTEP keys — openframe/docs/mysql-multitenancy-feature.md
 		},
 		// <<< OPENFRAME(kafka-result-log)
 		Nats: NatsConfig{
