@@ -1306,6 +1306,17 @@ type Datastore interface {
 	OpenframeUnlockMacOSHosts(ctx context.Context, hostUUID string) ([]*Host, error)
 	// <<< OPENFRAME(macos-lock)
 
+	// >>> OPENFRAME(macos-wipe): Mac wipe — openframe/docs/macos-wipe.md
+	// OpenframeMacOSHostsPendingWipe returns the host an EraseDevice command was queued for.
+	OpenframeMacOSHostsPendingWipe(ctx context.Context, hostUUID, commandUUID string) ([]*Host, error)
+	// OpenframeCheckMacOSWipeDelivery reports whether a queued wipe may be sent to the Mac. One that may not is
+	// cancelled, and the hosts that had it are returned.
+	OpenframeCheckMacOSWipeDelivery(ctx context.Context, hostUUID, commandUUID string) (send bool, canceled []*Host, err error)
+	// OpenframeCancelLostMacOSCommands cancels the lock and the wipe that a Mac whose MDM enrollment ends or starts over
+	// has not answered, and returns the hosts that had them.
+	OpenframeCancelLostMacOSCommands(ctx context.Context, hostUUID string) ([]OpenframeMacOSLostCommands, error)
+	// <<< OPENFRAME(macos-wipe)
+
 	// >>> OPENFRAME(enroll-machine-identity)
 	// OpenframeRefuseSharedHardwareUUID refuses the MDM enrollment of a host whose hardware UUID another host of its team
 	// shares.

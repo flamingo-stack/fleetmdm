@@ -284,6 +284,13 @@ func openframeClearCanceledWindowsWipe(ctx context.Context, tx sqlx.ExtContext, 
 // for with a plain read, as a locking one would hold the command queue during an enrollment; one requested since the
 // enrollment's snapshot doesn't match the state that was read, so it is kept, too.
 func (ds *Datastore) openframeClearHostMDMActionsOnReenroll(ctx context.Context, tx sqlx.ExtContext, hostID uint, platforms ...string) error {
+	// >>> OPENFRAME(macos-wipe): a lock or a wipe the Mac hasn't answered stays, too — openframe/docs/macos-wipe.md
+	if fleet.OpenframeMacOSWipeEnabled(ctx) && cmp.Or(platforms...) == "darwin" {
+		if unanswered, err := openframeMacOSActionUnanswered(ctx, tx, hostID); err != nil || unanswered {
+			return err
+		}
+	}
+	// <<< OPENFRAME(macos-wipe)
 	if !openframeWindowsWipeEnabled(ctx) || cmp.Or(platforms...) != "windows" {
 		_, err := tx.ExecContext(ctx, `DELETE FROM host_mdm_actions WHERE host_id = ?`, hostID)
 		return err

@@ -443,6 +443,8 @@ Flag-parsing / mode-precedence unit tests in `server/fleet/openframe_test.go`. M
 - **A tenant can block another's Mac lock** — as with the Windows wipe below: a host with the Mac's
   hardware uuid in another tenant makes the lock refused until that host is deleted
   ([macos-lock.md](macos-lock.md)).
+- **A tenant can block or cancel another's Mac wipe** — by a host with the Mac's hardware uuid, too: the wipe is
+  refused, or cancelled before it is sent ([macos-wipe.md](macos-wipe.md)).
 - **A tenant can block or cancel another's Windows wipe** — a tenant that knows another's hardware
   uuid can enroll a host with it; the other tenant's wipe is then refused, or cancelled when it is
   still queued, until that host is deleted. Fail-closed on purpose: a wipe that reaches the wrong
