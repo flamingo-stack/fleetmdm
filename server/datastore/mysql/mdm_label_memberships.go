@@ -38,6 +38,13 @@ func (ds *Datastore) bulkGetHostLabelMembershipsTransaction(
 		return out, nil
 	}
 
+	// >>> OPENFRAME(macos-disk-encryption): the hosts required to encrypt, for the FileVault profile — openframe/docs/macos-disk-encryption.md
+	labelIDs, err := openframeAddFileVaultMembers(ctx, tx, hostIDs, labelIDs, out)
+	if err != nil || len(labelIDs) == 0 {
+		return out, err
+	}
+	// <<< OPENFRAME(macos-disk-encryption)
+
 	const (
 		hostChunk  = 5000
 		labelChunk = 1000

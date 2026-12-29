@@ -56,6 +56,7 @@ The agent has its own switch, `--openframe-mode` / `ORBIT_OPENFRAME_MODE`.
 | [macos-lock.md](macos-lock.md) | `POST /hosts/{id}/lock` and `/unlock` on Fleet Free for Macs: Apple's `DeviceLock` with a message; refused for a personal enrollment, an Apple silicon Mac before macOS 11.5 and a hardware UUID that doesn't identify one Mac; the unlock PIN is given out only by `/unlock`, recorded each time as `read_host_unlock_pin`; `completed_lock`, `failed_lock` and `unlocked_host` activities. |
 | [macos-wipe.md](macos-wipe.md) | `POST /hosts/{id}/wipe` on Fleet Free for Macs: Apple's `EraseDevice`; refused for a personal enrollment and a hardware UUID that doesn't identify one Mac, checked again before it is sent; `completed_wipe` and `failed_wipe` activities, the latter also for a wipe (and `failed_lock` for a lock) lost with the Mac's MDM enrollment. |
 | [macos-enrollment.md](macos-enrollment.md) | Shared mode: the enrollment page, OTA profile, enrollment profile and certificate renewal of an Apple device use its tenant's public MDM address; `openframe_host_mdm` gets the MDM enrollment and last MDM check-in of every Mac. |
+| [macos-disk-encryption.md](macos-disk-encryption.md) | FileVault required per Mac on Fleet Free, with the endpoints of windows-disk-encryption.md: one profile per tenant that only the required Macs get, the escrowed key kept for them, and its result in `openframe_host_disk_encryption`. |
 
 ## Agent-side (orbit / fleetd)
 
