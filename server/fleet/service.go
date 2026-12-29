@@ -364,7 +364,9 @@ type Service interface {
 	DeleteQueries(ctx context.Context, ids []uint) (uint, error)
 
 	// >>> OPENFRAME(host-assignments): service methods for query host targeting — openframe/docs/architecture-host-assignments.md
-	AddQueryHosts(ctx context.Context, queryID uint, hostIDs []uint) (uint, error)
+	// AddQueryHosts rejects the whole list if a host does not exist, unless skipUnknown is set: then the
+	// existing hosts are added and the unknown ids are returned.
+	AddQueryHosts(ctx context.Context, queryID uint, hostIDs []uint, skipUnknown bool) (added uint, unknown []uint, err error)
 	RemoveQueryHosts(ctx context.Context, queryID uint, hostIDs []uint) (uint, error)
 	ReplaceQueryHosts(ctx context.Context, queryID uint, hostIDs []uint) error
 	ListQueryHosts(ctx context.Context, queryID uint, opts ListOptions) ([]HostIdent, *PaginationMetadata, error)
