@@ -1347,6 +1347,12 @@ func (svc *Service) WipeHost(ctx context.Context, hostID uint, metadata *fleet.M
 		if err := svc.openframeValidateWindowsWipe(ctx); err != nil {
 			return ctxerr.Wrap(ctx, err, "validate windows wipe request")
 		}
+	// >>> OPENFRAME(macos-wipe): and Macs — openframe/docs/macos-wipe.md
+	case "darwin":
+		if err := svc.openframeValidateMacOSWipe(ctx); err != nil {
+			return err
+		}
+	// <<< OPENFRAME(macos-wipe)
 	default:
 		return fleet.ErrMissingLicense
 	}
@@ -1385,6 +1391,12 @@ func (svc *Service) WipeHost(ctx context.Context, hostID uint, metadata *fleet.M
 		if err := svc.openframeWipeWindowsHost(ctx, host, metadata); err != nil {
 			return err
 		}
+		// >>> OPENFRAME(macos-wipe): a Mac is wiped by a command over Apple MDM — openframe/docs/macos-wipe.md
+	} else if host.FleetPlatform() == "darwin" {
+		if err := svc.openframeWipeMacOSHost(ctx, host); err != nil {
+			return err
+		}
+		// <<< OPENFRAME(macos-wipe)
 	} else if err := svc.androidSvc.WipeAndroidHost(ctx, host.ID); err != nil {
 		return ctxerr.Wrap(ctx, err, "enqueuing wipe request for android")
 	}

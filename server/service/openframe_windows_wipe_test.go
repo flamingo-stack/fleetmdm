@@ -192,7 +192,7 @@ func TestOpenframeWipeWindowsHostErrors(t *testing.T) {
 		require.ErrorIs(t, f.wipe(nil), fleet.ErrMissingLicense)
 		require.Nil(t, f.cmd)
 	})
-	for _, platform := range []string{"darwin", "ubuntu", "ios", "chrome"} {
+	for _, platform := range []string{"ubuntu", "ios", "chrome"} {
 		t.Run(platform+" still needs Premium", func(t *testing.T) {
 			f := newOpenframeWindowsWipeFixture(t)
 			f.host.Platform = platform

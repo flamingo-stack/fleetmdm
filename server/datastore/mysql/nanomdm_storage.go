@@ -238,6 +238,12 @@ func (s *NanoMDMStorage) EnqueueDeviceLockCommand(
 	pin string,
 ) error {
 	return common_mysql.WithRetryTxx(ctx, s.db, func(tx sqlx.ExtContext) error {
+		// >>> OPENFRAME(macos-wipe): a lock doesn't take the place of a wipe — openframe/docs/macos-wipe.md
+		if err := openframeRefuseQueuedMacOSAction(ctx, tx, host.ID); err != nil {
+			return err
+		}
+		// <<< OPENFRAME(macos-wipe)
+
 		// check if a lock already exists using SELECT FOR UPDATE to prevent a race
 		var existingLockRef *string
 		err := sqlx.GetContext(ctx, tx, &existingLockRef,
@@ -311,6 +317,12 @@ func (s *NanoMDMStorage) EnqueueDeviceUnlockCommand(ctx context.Context, host *f
 // EnqueueDeviceWipeCommand enqueues a EraseDevice command for the given host.
 func (s *NanoMDMStorage) EnqueueDeviceWipeCommand(ctx context.Context, host *fleet.Host, cmd *mdm.Command) error {
 	return common_mysql.WithRetryTxx(ctx, s.db, func(tx sqlx.ExtContext) error {
+		// >>> OPENFRAME(macos-wipe): of concurrent wipes one is queued — openframe/docs/macos-wipe.md
+		if err := openframeRefuseQueuedMacOSAction(ctx, tx, host.ID); err != nil {
+			return err
+		}
+		// <<< OPENFRAME(macos-wipe)
+
 		if err := enqueueCommandDB(ctx, tx, []string{host.UUID}, cmd); err != nil {
 			return err
 		}

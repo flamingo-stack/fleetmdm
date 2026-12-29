@@ -1516,8 +1516,10 @@ func registerMDM(
 	// enrollments and updates the Fleet hosts table accordingly with the UDID and serial number of
 	// the device.
 	// 5. Run actual MDM service operation (checkin handler or command and results handler).
-	coreMDMService := nanomdm.New(mdmStorage, nanomdm.WithLogger(mdmLogger), nanomdm.WithDeclarativeManagement(ddmService),
+	// >>> OPENFRAME(macos-wipe): a wipe is checked again before it is sent — openframe/docs/macos-wipe.md
+	coreMDMService := nanomdm.New(openframeCheckMacOSWipes(mdmStorage, checkinAndCommandService), nanomdm.WithLogger(mdmLogger), nanomdm.WithDeclarativeManagement(ddmService),
 		nanomdm.WithProfileService(profileService), nanomdm.WithUserAuthenticate(checkinAndCommandService))
+	// <<< OPENFRAME(macos-wipe)
 	// NOTE: it is critical that the coreMDMService runs first, as the first
 	// service in the multi-service feature is run to completion _before_ running
 	// the other ones in parallel. This way, subsequent services have access to
