@@ -147,6 +147,10 @@ type windowsMDMEnrollmentConfigReceiver struct {
 	// >>> OPENFRAME(windows-host-mdm): the last enrollment error sent to Fleet — openframe/docs/windows-host-mdm.md
 	openframeEnrollError openframeEnrollErrorReport
 	// <<< OPENFRAME(windows-host-mdm)
+	// >>> OPENFRAME(agent-windows-mdm-retry): failed calls so far, for the wait before the next one — openframe/docs/agent-windows-mdm-retry.md
+	openframeEnrollRetry   openframeMDMRetry
+	openframeUnenrollRetry openframeMDMRetry
+	// <<< OPENFRAME(agent-windows-mdm-retry)
 }
 
 type OrbitNodeKeyGetter interface {
@@ -228,6 +232,9 @@ func (w *windowsMDMEnrollmentConfigReceiver) attemptEnrollment(notifs fleet.Orbi
 				log.Info().Msg("device is a Windows Server, skipping enrollment")
 			} else {
 				log.Info().Err(err).Msg("calling RegisterDeviceWithManagement to enroll Windows device failed")
+				// >>> OPENFRAME(agent-windows-mdm-retry): no retry at the next config poll — openframe/docs/agent-windows-mdm-retry.md
+				w.lastEnrollRun = w.openframeEnrollRetry.failed(w.Frequency)
+				// <<< OPENFRAME(agent-windows-mdm-retry)
 				// >>> OPENFRAME(windows-host-mdm): Fleet keeps why the PC failed to enroll — openframe/docs/windows-host-mdm.md
 				w.openframeEnrollError.send(w.nodeKeyGetter, err, time.Now())
 				// <<< OPENFRAME(windows-host-mdm)
@@ -236,6 +243,9 @@ func (w *windowsMDMEnrollmentConfigReceiver) attemptEnrollment(notifs fleet.Orbi
 		}
 
 		w.lastEnrollRun = time.Now()
+		// >>> OPENFRAME(agent-windows-mdm-retry): the waits start over — openframe/docs/agent-windows-mdm-retry.md
+		w.openframeEnrollRetry.succeeded()
+		// <<< OPENFRAME(agent-windows-mdm-retry)
 		log.Info().Msg("successfully called RegisterDeviceWithManagement to enroll Windows device")
 	}
 }
@@ -268,11 +278,17 @@ func (w *windowsMDMEnrollmentConfigReceiver) attemptUnenrollment(actionLabel str
 				log.Info().Msgf("device is a Windows Server, skipping %s", actionLabel)
 			} else {
 				log.Info().Err(err).Msgf("calling UnregisterDeviceWithManagement to %s Windows device failed", actionLabel)
+				// >>> OPENFRAME(agent-windows-mdm-retry): no retry at the next config poll — openframe/docs/agent-windows-mdm-retry.md
+				w.lastUnenrollRun = w.openframeUnenrollRetry.failed(w.Frequency)
+				// <<< OPENFRAME(agent-windows-mdm-retry)
 			}
 			return
 		}
 
 		w.lastUnenrollRun = time.Now()
+		// >>> OPENFRAME(agent-windows-mdm-retry): the waits start over — openframe/docs/agent-windows-mdm-retry.md
+		w.openframeUnenrollRetry.succeeded()
+		// <<< OPENFRAME(agent-windows-mdm-retry)
 		log.Info().Msgf("successfully called UnregisterDeviceWithManagement to %s Windows device", actionLabel)
 	}
 }
@@ -333,8 +349,9 @@ func (w *windowsMDMSyncConfigReceiver) attemptSync() {
 	go func() {
 		defer w.mu.Unlock()
 		if err := fn(); err != nil {
-			// lastRun is intentionally not updated on failure, so the next config poll retries while the command is still queued (matches the
-			// enrollment receiver's behavior).
+			// >>> OPENFRAME(agent-windows-mdm-retry): the enrollment receiver no longer does the same — openframe/docs/agent-windows-mdm-retry.md
+			// lastRun is intentionally not updated on failure, so the next config poll retries while the command is still queued.
+			// <<< OPENFRAME(agent-windows-mdm-retry)
 			log.Info().Err(err).Msg("triggering on-demand Windows MDM sync failed")
 			return
 		}
