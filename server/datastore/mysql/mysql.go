@@ -95,7 +95,9 @@ type Datastore struct {
 	// certificates and keys.
 	serverPrivateKey string
 
-	openframeTenantKeys *openframeTenantKeys // OPENFRAME(windows-wstep)
+	// >>> OPENFRAME(windows-wstep): each tenant's Windows MDM WSTEP key is wrapped with the tenant's own Cloud KMS key — openframe/docs/mysql-multitenancy-feature.md
+	openframeTenantKeys *openframeTenantKeys
+	// <<< OPENFRAME(windows-wstep)
 }
 
 // WithPusher sets an APNs pusher for the datastore, used when activating

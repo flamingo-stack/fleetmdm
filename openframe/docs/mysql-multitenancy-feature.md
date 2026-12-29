@@ -355,7 +355,9 @@ the new row and deletes both old ones. When it can't, the old rows stay and the 
 server private key; without it the error says so. Fleet logs each move, and on start the number of tenants
 still on the old form (`tenants_on_server_private_key`), so the server private key has to stay configured
 until that is 0. A Fleet version older than this does not read the new table: once a pair has moved, that
-tenant's Windows MDM does not work on the older version. A server without the setting reads the old form and
+tenant's Windows MDM does not work on the older version. While both versions run side by side, an older server
+can also give a tenant that is just enrolling its first PC a second pair in the old form, so stop the older
+servers before the first enrollments on this one. A server without the setting reads the old form and
 neither moves nor generates a pair.
 
 With `FLEET_OPENFRAME_INSTANCE_WINDOWS_MDM_ENABLED=true` boot stops when `FLEET_OPENFRAME_TENANT_KMS_KEY` is

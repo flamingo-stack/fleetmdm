@@ -39,3 +39,11 @@ func TestOpenframeConfigValidateTenantKMSKey(t *testing.T) {
 		})
 	}
 }
+
+func TestOpenframeTenantKMSKeyFromEnv(t *testing.T) {
+	const key = "projects/p/locations/us-central1/keyRings/tenant-secrets/cryptoKeys/" + OpenframeTenantIDPlaceholder
+
+	cfg := loadTestConfig(t, map[string]string{"FLEET_OPENFRAME_TENANT_KMS_KEY": key})
+
+	require.Equal(t, key, cfg.Openframe.TenantKMSKey)
+}
