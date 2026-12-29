@@ -377,6 +377,7 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 		initFatal(err, "loading app config")
 	}
 
+	storedMDM := appCfg.MDM // OPENFRAME(server-private-key-kms): kept by a server that started without the key — openframe/docs/server-private-key-kms.md
 	appCfg.MDM.EnabledAndConfigured = false
 	appCfg.MDM.AppleBMEnabledAndConfigured = false
 	if len(config.Server.PrivateKey) > 0 {
@@ -449,6 +450,8 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 			initFatal(err, "initialize mdm microsoft wstep depot")
 		}
 	}
+
+	openframeKeepAppleMDMFlags(&config, appCfg, storedMDM) // OPENFRAME(server-private-key-kms): a server that started without the key doesn't turn Apple MDM off for the others on the database — openframe/docs/server-private-key-kms.md
 
 	// save the app config with the updated MDM.Enabled value
 	if err := ds.SaveAppConfig(context.Background(), appCfg); err != nil {

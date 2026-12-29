@@ -28,8 +28,8 @@ holding the same server private key wrapped with that key.
   unwraps the first stored wrap it can decrypt, wraps the key with the configured key and stores that
   row, and logs a warning with both key names, so that a mistyped key name shows up in the log. If it
   can decrypt none, it logs a warning that names each key it tried and starts without the server private
-  key: the features that need it stay off or fail, and nothing is encrypted with a second key. The next
-  start tries again.
+  key: what needs it fails on this server, and nothing is encrypted with a second key. The stored Apple
+  MDM flags, which every Fleet on the database reads, stay as they are. The next start tries again.
 - **No rows:** under the same lock, if any table above already holds rows, Fleet refuses to start,
   because those rows are encrypted with another key. Otherwise it generates 32 random bytes (base64,
   like `openssl rand -base64 32`), wraps them with the configured key and stores the row. Servers and
@@ -52,7 +52,8 @@ retried for up to a minute; 400, 401, 403, 404 and 412 answers fail at once. The
   `roles/cloudkms.cryptoKeyEncrypterDecrypter` on its own key only: it starts without the server private
   key and serves its tenants' Windows MDM. To give it the server private key as well, for Apple MDM and
   the other secrets above, grant it `roles/cloudkms.cryptoKeyDecrypter` on a key that already has a row
-  for one start; once its own row exists, that grant can be removed.
+  for one start; once its own row exists, that grant can be removed. Do that for every cluster when
+  Apple MDM is on: its scheduled jobs run on one server of the database at a time, any of them.
 - Every wrap protects the same key: anyone who can decrypt any stored wrap can read the secrets of
   every cluster on the database.
 - Deleting a cluster's row is safe while another row remains, but the cluster adds it again only with a

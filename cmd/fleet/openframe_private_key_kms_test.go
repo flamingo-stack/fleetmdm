@@ -15,6 +15,7 @@ import (
 
 	"github.com/fleetdm/fleet/v4/server/config"
 	"github.com/fleetdm/fleet/v4/server/datastore/mysql/mysqltest"
+	"github.com/fleetdm/fleet/v4/server/fleet"
 	"github.com/fleetdm/fleet/v4/server/platform/mysql/testing_utils"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
@@ -186,6 +187,27 @@ func TestOpenframeCloudKMSRejectsUnverifiedResponses(t *testing.T) {
 		_, err := kms.Encrypt(t.Context(), openframeTestKMSKeyName, []byte("server-private-key"), openframeTestAAD)
 		require.ErrorContains(t, err, "did not verify the request checksums")
 	})
+}
+
+func TestOpenframeKeepAppleMDMFlags(t *testing.T) {
+	stored := fleet.MDM{EnabledAndConfigured: true, AppleBMEnabledAndConfigured: true}
+	cases := []struct {
+		name   string
+		server config.ServerConfig
+		kept   bool
+	}{
+		{"started without the key", config.ServerConfig{PrivateKeyKMSKey: openframeTestKMSKeyName}, true},
+		{"key loaded through Cloud KMS", config.ServerConfig{PrivateKeyKMSKey: openframeTestKMSKeyName, PrivateKey: "key"}, false},
+		{"no key configured, as upstream", config.ServerConfig{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			appCfg := &fleet.AppConfig{}
+			openframeKeepAppleMDMFlags(&config.FleetConfig{Server: tc.server}, appCfg, stored)
+			require.Equal(t, tc.kept, appCfg.MDM.EnabledAndConfigured)
+			require.Equal(t, tc.kept, appCfg.MDM.AppleBMEnabledAndConfigured)
+		})
+	}
 }
 
 func TestOpenframeNewServerPrivateKey(t *testing.T) {
