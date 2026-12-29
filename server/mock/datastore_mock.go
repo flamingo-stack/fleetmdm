@@ -900,6 +900,12 @@ type OpenframeMacOSHostsPendingLockFunc func(ctx context.Context, hostUUID strin
 
 type OpenframeUnlockMacOSHostsFunc func(ctx context.Context, hostUUID string) ([]*fleet.Host, error)
 
+type OpenframeMacOSHostsPendingWipeFunc func(ctx context.Context, hostUUID string, commandUUID string) ([]*fleet.Host, error)
+
+type OpenframeCheckMacOSWipeDeliveryFunc func(ctx context.Context, hostUUID string, commandUUID string) (send bool, canceled []*fleet.Host, err error)
+
+type OpenframeCancelLostMacOSCommandsFunc func(ctx context.Context, hostUUID string) ([]fleet.OpenframeMacOSLostCommands, error)
+
 type OpenframeRefuseSharedHardwareUUIDFunc func(ctx context.Context, hostID uint, hardwareUUID string) error
 
 type UpdateHostFunc func(ctx context.Context, host *fleet.Host) error
@@ -3508,6 +3514,15 @@ type DataStore struct {
 
 	OpenframeUnlockMacOSHostsFunc        OpenframeUnlockMacOSHostsFunc
 	OpenframeUnlockMacOSHostsFuncInvoked bool
+
+	OpenframeMacOSHostsPendingWipeFunc        OpenframeMacOSHostsPendingWipeFunc
+	OpenframeMacOSHostsPendingWipeFuncInvoked bool
+
+	OpenframeCheckMacOSWipeDeliveryFunc        OpenframeCheckMacOSWipeDeliveryFunc
+	OpenframeCheckMacOSWipeDeliveryFuncInvoked bool
+
+	OpenframeCancelLostMacOSCommandsFunc        OpenframeCancelLostMacOSCommandsFunc
+	OpenframeCancelLostMacOSCommandsFuncInvoked bool
 
 	OpenframeRefuseSharedHardwareUUIDFunc        OpenframeRefuseSharedHardwareUUIDFunc
 	OpenframeRefuseSharedHardwareUUIDFuncInvoked bool
@@ -8517,6 +8532,27 @@ func (s *DataStore) OpenframeUnlockMacOSHosts(ctx context.Context, hostUUID stri
 	s.OpenframeUnlockMacOSHostsFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeUnlockMacOSHostsFunc(ctx, hostUUID)
+}
+
+func (s *DataStore) OpenframeMacOSHostsPendingWipe(ctx context.Context, hostUUID string, commandUUID string) ([]*fleet.Host, error) {
+	s.mu.Lock()
+	s.OpenframeMacOSHostsPendingWipeFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeMacOSHostsPendingWipeFunc(ctx, hostUUID, commandUUID)
+}
+
+func (s *DataStore) OpenframeCheckMacOSWipeDelivery(ctx context.Context, hostUUID string, commandUUID string) (send bool, canceled []*fleet.Host, err error) {
+	s.mu.Lock()
+	s.OpenframeCheckMacOSWipeDeliveryFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeCheckMacOSWipeDeliveryFunc(ctx, hostUUID, commandUUID)
+}
+
+func (s *DataStore) OpenframeCancelLostMacOSCommands(ctx context.Context, hostUUID string) ([]fleet.OpenframeMacOSLostCommands, error) {
+	s.mu.Lock()
+	s.OpenframeCancelLostMacOSCommandsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeCancelLostMacOSCommandsFunc(ctx, hostUUID)
 }
 
 func (s *DataStore) OpenframeRefuseSharedHardwareUUID(ctx context.Context, hostID uint, hardwareUUID string) error {

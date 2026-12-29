@@ -30,6 +30,9 @@ doesn't fail the lock: the command is queued, and Fleet pushes again to devices 
 When the Mac answers the command, `completed_lock` is recorded, or `failed_lock` with Apple's error in `detail`; a
 failure clears the pending lock.
 
+A pending lock and its PIN stay when the agent enrolls again, as the lock is still queued. A lock lost with the Mac's MDM
+enrollment is recorded as `failed_lock` ([macos-wipe.md](macos-wipe.md)).
+
 ## Unlock PIN
 
 `POST /api/_version_/fleet/hosts/{id}/unlock` answers with `unlock_pin` for a Mac that is locked or has a pending lock,

@@ -2,7 +2,7 @@
 
 Upstream's Free `WipeHost` wipes only Android hosts. The fork's also wipes Windows hosts, over Windows
 MDM (`POST /api/_version_/fleet/hosts/{id}/wipe`, `server/service/scripts.go`,
-`server/service/openframe_windows_wipe.go`). Other platforms still answer 402, and a RemoteWipe custom
+`server/service/openframe_windows_wipe.go`), and Macs ([macos-wipe.md](macos-wipe.md)). Other platforms still answer 402, and a RemoteWipe custom
 command (`SyncMLCmd.IsPremium`) still needs Premium, and is refused in OpenFrame mode, where a wipe goes only
 through the host's wipe action and its checks.
 

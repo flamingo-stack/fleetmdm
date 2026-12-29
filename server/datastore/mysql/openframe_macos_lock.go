@@ -25,6 +25,10 @@ type openframeLockedMacOSHost struct {
 // OpenframeMacOSLockReachesHost reports whether a command sent to the host's hardware uuid reaches that host: no other
 // host of any tenant has the uuid and, in shared mode, the device enrolled in MDM as one of the host's tenant.
 func (ds *Datastore) OpenframeMacOSLockReachesHost(ctx context.Context, hostID uint) (bool, error) {
+	return openframeMacOSCommandReachesHost(ctx, ds.writer(ctx), hostID)
+}
+
+func openframeMacOSCommandReachesHost(ctx context.Context, q sqlx.QueryerContext, hostID uint) (bool, error) {
 	enrollment := ""
 	if openframeSharedMode(ctx) {
 		enrollment = ` AND EXISTS (
@@ -32,10 +36,10 @@ func (ds *Datastore) OpenframeMacOSLockReachesHost(ctx context.Context, hostID u
 			WHERE ne.id = h.uuid AND ne.enabled = 1 AND nd.enroll_team_id = h.team_id)`
 	}
 	var reaches bool
-	err := sqlx.GetContext(ctx, ds.writer(ctx), &reaches, `SELECT EXISTS (
+	err := sqlx.GetContext(ctx, q, &reaches, `SELECT EXISTS (
 		SELECT 1 FROM hosts h
 		WHERE h.id = ? AND h.uuid <> '' AND NOT EXISTS (SELECT 1 FROM hosts o WHERE o.uuid = h.uuid AND o.id <> h.id)`+enrollment+`)`, hostID)
-	return reaches, ctxerr.Wrap(ctx, err, "check that a lock reaches one Mac")
+	return reaches, ctxerr.Wrap(ctx, err, "check that a command reaches one Mac")
 }
 
 // OpenframeMacOSHostsPendingLock returns the host the DeviceLock command was queued for, none once the command's
