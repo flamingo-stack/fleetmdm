@@ -15,6 +15,7 @@ import (
 
 	"github.com/fleetdm/fleet/v4/server/config"
 	"github.com/fleetdm/fleet/v4/server/datastore/mysql/mysqltest"
+	"github.com/fleetdm/fleet/v4/server/fleet"
 	"github.com/fleetdm/fleet/v4/server/platform/mysql/testing_utils"
 	"github.com/jmoiron/sqlx"
 	"github.com/stretchr/testify/require"
@@ -27,6 +28,12 @@ const (
 	openframeTestOtherKMSKeyName = openframeTestKMSKeyName + "-other"
 )
 
+var openframeTestAAD = []byte("test/aad")
+
+func openframeFakeKMSWrap(reversed string) []byte {
+	return []byte(openframeFakeKMSPrefix(openframeTestKMSKeyName, base64.StdEncoding.EncodeToString(openframeTestAAD)) + reversed)
+}
+
 type openframeFakeKMSServer struct {
 	calls           atomic.Int32
 	failFirst       int32
@@ -34,6 +41,11 @@ type openframeFakeKMSServer struct {
 	corruptCRC      bool
 	corruptPlainCRC bool
 	skipVerifyFlag  bool
+	denied          map[string]bool
+}
+
+func openframeFakeKMSPrefix(keyName, aad string) string {
+	return "wrapped:" + keyName + ":" + aad + ":"
 }
 
 func (f *openframeFakeKMSServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -43,40 +55,46 @@ func (f *openframeFakeKMSServer) ServeHTTP(w http.ResponseWriter, r *http.Reques
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": f.failStatus, "message": "injected"}})
 		return
 	}
-	wantAAD := base64.StdEncoding.EncodeToString([]byte(openframeServerPrivateKeyAAD))
-	switch r.URL.Path {
-	case "/v1/" + openframeTestKMSKeyName + ":encrypt", "/v1/" + openframeTestOtherKMSKeyName + ":encrypt":
+	keyName, method, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/"), ":")
+	if f.denied[keyName] {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	switch method {
+	case "encrypt":
 		var req cloudkms.EncryptRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.AdditionalAuthenticatedData != wantAAD {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.AdditionalAuthenticatedData == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		pt, _ := base64.StdEncoding.DecodeString(req.Plaintext)
-		ct := append([]byte("wrapped:"), slices.Clone(pt)...)
-		slices.Reverse(ct[len("wrapped:"):])
+		slices.Reverse(pt)
+		ct := append([]byte(openframeFakeKMSPrefix(keyName, req.AdditionalAuthenticatedData)), pt...)
+		slices.Reverse(pt)
 		crc := openframeCRC32CValue(ct)
 		if f.corruptCRC {
 			crc++
 		}
 		_ = json.NewEncoder(w).Encode(cloudkms.EncryptResponse{
-			Name:                    openframeTestKMSKeyName + "/cryptoKeyVersions/1",
+			Name:                    keyName + "/cryptoKeyVersions/1",
 			Ciphertext:              base64.StdEncoding.EncodeToString(ct),
 			CiphertextCrc32c:        crc,
 			VerifiedPlaintextCrc32c: !f.skipVerifyFlag && req.PlaintextCrc32c == openframeCRC32CValue(pt),
 			VerifiedAdditionalAuthenticatedDataCrc32c: true,
 		})
-	case "/v1/" + openframeTestKMSKeyName + ":decrypt", "/v1/" + openframeTestOtherKMSKeyName + ":decrypt":
+	case "decrypt":
 		var req cloudkms.DecryptRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.AdditionalAuthenticatedData != wantAAD {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.AdditionalAuthenticatedData == "" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		ct, _ := base64.StdEncoding.DecodeString(req.Ciphertext)
-		if req.CiphertextCrc32c != openframeCRC32CValue(ct) || !strings.HasPrefix(string(ct), "wrapped:") {
+		prefix := openframeFakeKMSPrefix(keyName, req.AdditionalAuthenticatedData)
+		if req.CiphertextCrc32c != openframeCRC32CValue(ct) || !strings.HasPrefix(string(ct), prefix) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		pt := slices.Clone(ct[len("wrapped:"):])
+		pt := slices.Clone(ct[len(prefix):])
 		slices.Reverse(pt)
 		crc := openframeCRC32CValue(pt)
 		if f.corruptPlainCRC {
@@ -113,21 +131,24 @@ func TestOpenframeCloudKMSRoundTrip(t *testing.T) {
 	fake := &openframeFakeKMSServer{}
 	kms := newOpenframeTestCloudKMS(t, fake)
 
-	wrapped, err := kms.Encrypt(t.Context(), openframeTestKMSKeyName, []byte("server-private-key"))
+	wrapped, err := kms.Encrypt(t.Context(), openframeTestKMSKeyName, []byte("server-private-key"), openframeTestAAD)
 	require.NoError(t, err)
 	require.NotContains(t, string(wrapped), "server-private-key")
 
-	plain, err := kms.Decrypt(t.Context(), openframeTestKMSKeyName, wrapped)
+	plain, err := kms.Decrypt(t.Context(), openframeTestKMSKeyName, wrapped, openframeTestAAD)
 	require.NoError(t, err)
 	require.Equal(t, "server-private-key", string(plain))
 	require.EqualValues(t, 2, fake.calls.Load())
+
+	_, err = kms.Decrypt(t.Context(), openframeTestKMSKeyName, wrapped, []byte("another/aad"))
+	require.Error(t, err)
 }
 
 func TestOpenframeCloudKMSRetriesTransientErrors(t *testing.T) {
 	fake := &openframeFakeKMSServer{failFirst: 2, failStatus: http.StatusServiceUnavailable}
 	kms := newOpenframeTestCloudKMS(t, fake)
 
-	_, err := kms.Encrypt(t.Context(), openframeTestKMSKeyName, []byte("server-private-key"))
+	_, err := kms.Encrypt(t.Context(), openframeTestKMSKeyName, []byte("server-private-key"), openframeTestAAD)
 	require.NoError(t, err)
 	require.EqualValues(t, 3, fake.calls.Load())
 }
@@ -138,7 +159,7 @@ func TestOpenframeCloudKMSDoesNotRetryPermanentErrors(t *testing.T) {
 			fake := &openframeFakeKMSServer{failFirst: 100, failStatus: status}
 			kms := newOpenframeTestCloudKMS(t, fake)
 
-			_, err := kms.Decrypt(t.Context(), openframeTestKMSKeyName, []byte("wrapped:yek"))
+			_, err := kms.Decrypt(t.Context(), openframeTestKMSKeyName, openframeFakeKMSWrap("yek"), openframeTestAAD)
 			require.Error(t, err)
 			require.EqualValues(t, 1, fake.calls.Load())
 		})
@@ -149,23 +170,44 @@ func TestOpenframeCloudKMSRejectsUnverifiedResponses(t *testing.T) {
 	t.Run("ciphertext checksum", func(t *testing.T) {
 		fake := &openframeFakeKMSServer{corruptCRC: true}
 		kms := newOpenframeTestCloudKMS(t, fake)
-		_, err := kms.Encrypt(t.Context(), openframeTestKMSKeyName, []byte("server-private-key"))
+		_, err := kms.Encrypt(t.Context(), openframeTestKMSKeyName, []byte("server-private-key"), openframeTestAAD)
 		require.ErrorContains(t, err, "ciphertext checksum mismatch")
 		require.Greater(t, fake.calls.Load(), int32(1))
 	})
 	t.Run("plaintext checksum", func(t *testing.T) {
 		fake := &openframeFakeKMSServer{corruptPlainCRC: true}
 		kms := newOpenframeTestCloudKMS(t, fake)
-		_, err := kms.Decrypt(t.Context(), openframeTestKMSKeyName, []byte("wrapped:yek"))
+		_, err := kms.Decrypt(t.Context(), openframeTestKMSKeyName, openframeFakeKMSWrap("yek"), openframeTestAAD)
 		require.ErrorContains(t, err, "plaintext checksum mismatch")
 		require.Greater(t, fake.calls.Load(), int32(1))
 	})
 	t.Run("request checksums not verified", func(t *testing.T) {
 		fake := &openframeFakeKMSServer{skipVerifyFlag: true}
 		kms := newOpenframeTestCloudKMS(t, fake)
-		_, err := kms.Encrypt(t.Context(), openframeTestKMSKeyName, []byte("server-private-key"))
+		_, err := kms.Encrypt(t.Context(), openframeTestKMSKeyName, []byte("server-private-key"), openframeTestAAD)
 		require.ErrorContains(t, err, "did not verify the request checksums")
 	})
+}
+
+func TestOpenframeKeepAppleMDMFlags(t *testing.T) {
+	stored := fleet.MDM{EnabledAndConfigured: true, AppleBMEnabledAndConfigured: true}
+	cases := []struct {
+		name   string
+		server config.ServerConfig
+		kept   bool
+	}{
+		{"started without the key", config.ServerConfig{PrivateKeyKMSKey: openframeTestKMSKeyName}, true},
+		{"key loaded through Cloud KMS", config.ServerConfig{PrivateKeyKMSKey: openframeTestKMSKeyName, PrivateKey: "key"}, false},
+		{"no key configured, as upstream", config.ServerConfig{}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			appCfg := &fleet.AppConfig{}
+			openframeKeepAppleMDMFlags(&config.FleetConfig{Server: tc.server}, appCfg, stored)
+			require.Equal(t, tc.kept, appCfg.MDM.EnabledAndConfigured)
+			require.Equal(t, tc.kept, appCfg.MDM.AppleBMEnabledAndConfigured)
+		})
+	}
 }
 
 func TestOpenframeNewServerPrivateKey(t *testing.T) {

@@ -94,6 +94,10 @@ type Datastore struct {
 	// This key is used to encrypt sensitive data stored in the Fleet DB, for example MDM
 	// certificates and keys.
 	serverPrivateKey string
+
+	// >>> OPENFRAME(windows-wstep): each tenant's Windows MDM WSTEP key is wrapped with Cloud KMS — openframe/docs/mysql-multitenancy-feature.md
+	openframeTenantKeys *openframeTenantKeys
+	// <<< OPENFRAME(windows-wstep)
 }
 
 // WithPusher sets an APNs pusher for the datastore, used when activating

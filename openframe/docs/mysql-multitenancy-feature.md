@@ -322,20 +322,47 @@ changed but not cleared. Shared mode enrolls only through the agent (programmati
 enrollment carries no host and is refused.
 
 Each tenant also has its own WSTEP pair (the CA that signs its Windows device certificates and
-encrypts its escrowed BitLocker keys), kept in `mdm_config_assets` as
-`openframe_windows_wstep_cert/<team id>` / `openframe_windows_wstep_key/<team id>`, encrypted with
-the server private key (`server/datastore/mysql/openframe_windows_wstep.go`). The tenant's first
-enrollment generates a self-signed RSA 4096 CA valid for ten years
-(`server/mdm/microsoft/openframe_wstep.go`) and stores it with an insert that loses to a concurrent
-one, so every server of every cluster reads back the same pair; within a server, concurrent first
-enrollments of a tenant share one load (single-flight), so the RSA 4096 key is generated once per
-server, not once per request. Each server keeps the tenant's cert manager in memory after the first
-read. The pair is refused instead when only half of it is stored, or
-when none is stored but the tenant's hosts already have `mdm_windows_enrollments` rows or Windows
-`host_disk_encryption_keys`: a new pair would break those devices and leave the escrowed keys
-unreadable. Escrowing and decrypting a BitLocker key use the host's tenant's pair and never generate
-one. With `FLEET_OPENFRAME_INSTANCE_WINDOWS_MDM_ENABLED=true` boot stops when the server private key is
-missing or a WSTEP pair is also configured through the usual settings
+encrypts its escrowed BitLocker keys), kept in `openframe_windows_wstep` (fork migration
+`20261229000001`, one row per team): the certificate in plain, the private key wrapped directly with a
+Cloud KMS key (`server/datastore/mysql/openframe_windows_wstep.go`). By default that is the key of
+`server.private_key_kms_key`, this Fleet's own; the server private key itself is not involved.
+
+| Env var | YAML key | Description |
+|---------|----------|-------------|
+| `FLEET_OPENFRAME_TENANT_KMS_KEY` | `openframe.tenant_kms_key` | Optional. Another Cloud KMS key for the tenants' pairs, `projects/<project>/locations/<location>/keyRings/<ring>/cryptoKeys/<key>`, without a key version. `{tenantId}` may stand once in `<key>` and becomes the team's `openframe_tenant_uuid`. Fleet refuses to start on any other form. Empty: the key of `server.private_key_kms_key`. |
+
+Fleet's service account needs `roles/cloudkms.cryptoKeyEncrypterDecrypter` on that key. When every Fleet
+cluster on the database has a key of its own, none can read the pairs of another cluster's tenants; so a
+tenant's pair does not follow it to another cluster by itself. The tenant uuid is in the additional authenticated data
+(`openframe/fleet/windows-wstep/v1/<tenant uuid>`), so a row copied to another team does not decrypt. The
+row keeps the name of the key that wrapped it, so a changed setting applies to new rows only. Rotating the
+KMS key is safe; destroying a version that wrapped a stored pair loses the pair, and with it the
+tenant's enrollments and escrowed BitLocker keys.
+
+The tenant's first enrollment generates a self-signed RSA 4096 CA valid for ten years
+(`server/mdm/microsoft/openframe_wstep.go`), wraps its key, unwraps it again to compare, and stores it with
+an insert that loses to a concurrent one, so every server of every cluster reads back the same pair; within
+a server, concurrent first enrollments of a tenant share one load (single-flight). Each server unwraps a
+tenant's key once and keeps the pair in memory. A Cloud KMS error fails that tenant's call only and is tried
+again on the next one; it never leads to a new pair. The pair is refused instead when none is stored but the
+tenant's hosts already have `mdm_windows_enrollments` rows or Windows `host_disk_encryption_keys`: a new
+pair would break those devices and leave the escrowed keys unreadable. Escrowing and decrypting a BitLocker
+key use the host's tenant's pair and never generate one.
+
+Earlier versions kept the pair in `mdm_config_assets` as `openframe_windows_wstep_cert/<team id>` /
+`openframe_windows_wstep_key/<team id>`, encrypted with the server private key. Such a pair moves on its
+first use: Fleet decrypts it, wraps it with the Cloud KMS key, reads it back, and in one transaction stores
+the new row and deletes both old ones. When it can't, the old rows stay and the call fails. Moving needs the
+server private key; without it the error says so. Fleet logs each move, and on start the number of tenants
+still on the old form (`tenants_on_server_private_key`), so the server private key has to stay configured
+until that is 0. A Fleet version older than this does not read the new table: once a pair has moved, that
+tenant's Windows MDM does not work on the older version. While both versions run side by side, an older server
+can also give a tenant that is just enrolling its first PC a second pair in the old form, so stop the older
+servers before the first enrollments on this one. A server with neither Cloud KMS setting reads the old
+form and neither moves nor generates a pair.
+
+With `FLEET_OPENFRAME_INSTANCE_WINDOWS_MDM_ENABLED=true` boot stops when both
+`FLEET_SERVER_PRIVATE_KEY_KMS_KEY` and `FLEET_OPENFRAME_TENANT_KMS_KEY` are missing or a WSTEP pair is also configured through the usual settings
 (`cmd/fleet/openframe_windows_wstep.go`); no instance pair exists, so the upstream single-pair paths
 (automatic enrollment, the EUA token) are off.
 

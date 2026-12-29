@@ -230,6 +230,8 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 	// Handle server private key configuration - either direct or via AWS Secrets Manager.
 	config.Server.Validate(initFatal)
 
+	config.Openframe.Validate(initFatal) // OPENFRAME(windows-wstep): refuse a malformed Cloud KMS key name — openframe/docs/mysql-multitenancy-feature.md
+
 	// Retrieve private key from AWS Secrets Manager if specified
 	if config.Server.PrivateKeySecretArn != "" {
 		privateKey, err := configpkg.RetrieveSecretsManagerSecret(
@@ -375,6 +377,7 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 		initFatal(err, "loading app config")
 	}
 
+	storedMDM := appCfg.MDM // OPENFRAME(server-private-key-kms): kept by a server that started without the key — openframe/docs/server-private-key-kms.md
 	appCfg.MDM.EnabledAndConfigured = false
 	appCfg.MDM.AppleBMEnabledAndConfigured = false
 	if len(config.Server.PrivateKey) > 0 {
@@ -424,6 +427,9 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 				initFatal(err, "checking the Windows MDM WSTEP settings")
 			}
 		}
+		if err := openframeUseTenantKMSKeys(cmd.Context(), &config, mds, logger); err != nil {
+			initFatal(err, "setting up Cloud KMS for the tenants' Windows MDM WSTEP keys")
+		}
 		instanceSettings.ApplyTo(appCfg)
 	}
 	// <<< OPENFRAME(mysql-multitenancy)
@@ -444,6 +450,8 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 			initFatal(err, "initialize mdm microsoft wstep depot")
 		}
 	}
+
+	openframeKeepAppleMDMFlags(&config, appCfg, storedMDM) // OPENFRAME(server-private-key-kms): a server that started without the key doesn't turn Apple MDM off for the others on the database — openframe/docs/server-private-key-kms.md
 
 	// save the app config with the updated MDM.Enabled value
 	if err := ds.SaveAppConfig(context.Background(), appCfg); err != nil {
