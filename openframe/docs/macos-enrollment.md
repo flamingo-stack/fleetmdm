@@ -3,7 +3,7 @@
 A Mac (iPhone, iPad) enrolls into Fleet Free with upstream's enrollment page and OTA profile, without Apple Business
 Manager: the user opens `/enroll?enroll_secret=...`, downloads the profile and approves it once. Upstream builds every
 address of that flow from one server URL. In shared mode each tenant has its own public address, and OpenFrame has to
-know which Macs are enrolled. Both changes apply only in shared mode; otherwise everything is upstream's.
+know which Macs are enrolled. All changes apply only in shared mode; otherwise everything is upstream's.
 
 Turning Apple MDM on is upstream's: it needs the instance's APNs certificate.
 
@@ -54,6 +54,19 @@ their profiles and of ACME certificates.
 - A failed check-in record is logged and doesn't fail the check-in. The two others fail with the operation they belong to.
 - There is no migration: Macs get their rows as they report.
 - The Windows columns stay NULL. iPhones and iPads get no row.
+
+## Profiles stay in the tenant
+
+Upstream's profile and declaration schedule, and the first profiles after an enrollment, find the hosts of a device by its
+hardware uuid. The agent reports the uuid, so a host of another tenant can have the same one, and its tenant's profiles
+would go to the device: the fleetd configuration with that tenant's enroll secret among them. In shared mode both queries
+(`openframeAppleReconcileHostsStmt`) skip a host unless:
+
+- the device enrolled into the host's team (`nano_devices.enroll_team_id`), and
+- no other host, of any team, has the uuid.
+
+The first condition is recorded before the first profiles are sent. A skipped device keeps the profiles it has and gets no
+new ones until the other host is deleted.
 
 ## Not verified on a real Mac yet
 
