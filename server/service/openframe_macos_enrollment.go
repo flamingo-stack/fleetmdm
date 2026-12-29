@@ -5,7 +5,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/url"
 	"slices"
@@ -92,8 +91,8 @@ func openframeEnrollPagePrefix(ctx context.Context, ds fleet.Datastore, enrollSe
 }
 
 // openframeRenewTenantsSCEP renews the certificates of enrollments without a reference, each with a profile of the
-// tenant it enrolled into, so that the renewed profile keeps the server URL the device enrolled with. A tenant that
-// fails doesn't stop the others.
+// tenant it enrolled into, so that the renewed profile has the tenant's address and not the instance's. Failures are
+// reported and don't stop the other renewals of the run; the next run tries the failed ones again.
 func openframeRenewTenantsSCEP(
 	ctx context.Context,
 	ds fleet.Datastore,
@@ -101,9 +100,9 @@ func openframeRenewTenantsSCEP(
 	logger *slog.Logger,
 	assocs []fleet.SCEPIdentityAssociation,
 	orgName, scepChallenge, topic string,
-) error {
+) {
 	if len(assocs) == 0 {
-		return nil
+		return
 	}
 	hostUUIDs := make([]string, 0, len(assocs))
 	for _, assoc := range assocs {
@@ -111,7 +110,9 @@ func openframeRenewTenantsSCEP(
 	}
 	teams, err := ds.OpenframeAppleEnrollmentTeams(ctx, hostUUIDs)
 	if err != nil {
-		return ctxerr.Wrap(ctx, err, "loading the tenants of the enrollments to renew")
+		logger.ErrorContext(ctx, "loading the tenants of the Apple enrollments to renew", "err", err)
+		ctxerr.Handle(ctx, err)
+		return
 	}
 
 	byTeam := make(map[uint][]fleet.SCEPIdentityAssociation)
@@ -129,13 +130,12 @@ func openframeRenewTenantsSCEP(
 	}
 	slices.Sort(teamIDs)
 
-	var errs []error
 	for _, teamID := range teamIDs {
 		if err := openframeRenewTenantSCEP(ctx, ds, commander, logger, teamID, byTeam[teamID], orgName, scepChallenge, topic); err != nil {
-			errs = append(errs, fmt.Errorf("team %d: %w", teamID, err))
+			logger.ErrorContext(ctx, "renewing the certificates of a tenant's Apple enrollments", "team_id", teamID, "err", err)
+			ctxerr.Handle(ctx, err)
 		}
 	}
-	return errors.Join(errs...)
 }
 
 func openframeRenewTenantSCEP(

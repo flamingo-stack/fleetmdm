@@ -68,6 +68,21 @@ func (f *openframeMacOSEnrollmentFixture) service(t *testing.T) fleet.Service {
 	return svc
 }
 
+func (f *openframeMacOSEnrollmentFixture) acceptPushes() {
+	f.storage.RetrievePushInfoFunc = func(_ context.Context, ids []string) (map[string]*mdm.Push, error) {
+		pushes := make(map[string]*mdm.Push, len(ids))
+		for _, id := range ids {
+			pushes[id] = &mdm.Push{Token: []byte(id)}
+		}
+		return pushes, nil
+	}
+	f.storage.RetrievePushCertFunc = func(context.Context, string) (*tls.Certificate, string, error) {
+		cert, err := tls.LoadX509KeyPair("testdata/server.pem", "testdata/server.key")
+		return &cert, "", err
+	}
+	f.storage.IsPushCertStaleFunc = func(context.Context, string, string) (bool, error) { return false, nil }
+}
+
 func openframeSignedContent(t *testing.T, signed []byte) string {
 	parsed, err := pkcs7.Parse(signed)
 	require.NoError(t, err)
@@ -174,6 +189,7 @@ func TestOpenframeRenewSCEPPerTenant(t *testing.T) {
 	f.ds.GetHostCertAssociationsToExpireFunc = func(context.Context, int, int) ([]fleet.SCEPIdentityAssociation, error) {
 		return []fleet.SCEPIdentityAssociation{
 			{HostUUID: "a1"}, {HostUUID: "no-address"}, {HostUUID: "b1"}, {HostUUID: "a2"}, {HostUUID: "no-tenant"},
+			{HostUUID: "with-reference", EnrollReference: "reference"},
 		}, nil
 	}
 	f.ds.OpenframeAppleEnrollmentTeamsFunc = func(_ context.Context, uuids []string) (map[string]uint, error) {
@@ -186,18 +202,7 @@ func TestOpenframeRenewSCEPPerTenant(t *testing.T) {
 		sent[cmd.CommandUUID] = ids
 		return map[string]error{}, nil
 	}
-	f.storage.RetrievePushInfoFunc = func(_ context.Context, ids []string) (map[string]*mdm.Push, error) {
-		pushes := make(map[string]*mdm.Push, len(ids))
-		for _, id := range ids {
-			pushes[id] = &mdm.Push{Token: []byte(id)}
-		}
-		return pushes, nil
-	}
-	f.storage.RetrievePushCertFunc = func(context.Context, string) (*tls.Certificate, string, error) {
-		cert, err := tls.LoadX509KeyPair("testdata/server.pem", "testdata/server.key")
-		return &cert, "", err
-	}
-	f.storage.IsPushCertStaleFunc = func(context.Context, string, string) (bool, error) { return false, nil }
+	f.acceptPushes()
 	f.ds.SetCommandForPendingSCEPRenewalFunc = func(_ context.Context, assocs []fleet.SCEPIdentityAssociation, cmdUUID string) error {
 		for _, assoc := range assocs {
 			renewed[cmdUUID] = append(renewed[cmdUUID], assoc.HostUUID)
@@ -205,15 +210,43 @@ func TestOpenframeRenewSCEPPerTenant(t *testing.T) {
 		return nil
 	}
 
-	err := RenewSCEPCertificates(f.ctx, slog.New(slog.DiscardHandler), f.ds, f.cfg, f.commander, nil)
-	require.ErrorContains(t, err, "team 3")
-	require.NotContains(t, err.Error(), "team 1")
+	var logs strings.Builder
+	require.NoError(t, RenewSCEPCertificates(f.ctx, slog.New(slog.NewTextHandler(&logs, nil)), f.ds, f.cfg, f.commander, nil))
+	require.Contains(t, logs.String(), "team_id=3")
+	require.NotContains(t, logs.String(), "team_id=1")
+	require.Contains(t, logs.String(), "host_uuid=no-tenant")
 	require.Equal(t, sent, renewed)
 	var groups []string
 	for _, ids := range sent {
 		groups = append(groups, strings.Join(ids, ","))
 	}
-	require.ElementsMatch(t, []string{"a1,a2", "b1"}, groups)
+	require.ElementsMatch(t, []string{"a1,a2", "b1", "with-reference"}, groups)
+}
+
+func TestOpenframeRenewSCEPWithoutTenantsRenewsTheOthers(t *testing.T) {
+	f := newOpenframeMacOSEnrollmentFixture(t)
+	f.ds.GetHostCertAssociationsToExpireFunc = func(context.Context, int, int) ([]fleet.SCEPIdentityAssociation, error) {
+		return []fleet.SCEPIdentityAssociation{{HostUUID: "a1"}, {HostUUID: "with-reference", EnrollReference: "reference"}}, nil
+	}
+	f.ds.OpenframeAppleEnrollmentTeamsFunc = func(context.Context, []string) (map[string]uint, error) {
+		return nil, errors.New("db down")
+	}
+	var renewed []string
+	f.storage.EnqueueCommandFunc = func(context.Context, []string, *mdm.CommandWithSubtype) (map[string]error, error) {
+		return map[string]error{}, nil
+	}
+	f.acceptPushes()
+	f.ds.SetCommandForPendingSCEPRenewalFunc = func(_ context.Context, assocs []fleet.SCEPIdentityAssociation, _ string) error {
+		for _, assoc := range assocs {
+			renewed = append(renewed, assoc.HostUUID)
+		}
+		return nil
+	}
+
+	var logs strings.Builder
+	require.NoError(t, RenewSCEPCertificates(f.ctx, slog.New(slog.NewTextHandler(&logs, nil)), f.ds, f.cfg, f.commander, nil))
+	require.Contains(t, logs.String(), "db down")
+	require.Equal(t, []string{"with-reference"}, renewed)
 }
 
 func TestOpenframeAppleProtocolServerURL(t *testing.T) {

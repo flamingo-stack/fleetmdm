@@ -25,8 +25,9 @@ Fleet's own Apple paths start with `/mdm/apple/`, so the proxy has to pass those
 - A tenant without an address can't enroll Apple devices: the profile is refused (400), and no host is created.
 - The page itself renders for any secret, as upstream; the refusal comes with the download.
 - **Certificate renewal** (`RenewSCEPCertificates`) sends each device a profile with the address of the tenant it enrolled
-  into (`nano_devices.enroll_team_id`), so that the renewed profile keeps the server URL the
-  device enrolled with. A tenant that fails doesn't stop the others. A device without a recorded tenant isn't renewed; that is logged as an error.
+  into (`nano_devices.enroll_team_id`), not the instance's. It is the tenant's address at the time of the renewal. A
+  tenant that fails doesn't stop the others or the rest of the run: it is logged as an error and tried again by the next
+  run. A device without a recorded tenant isn't renewed; that is logged as an error too.
 
 The secret in the link enrolls devices into the tenant, so the link is as sensitive as the secret. A link can't move
 a device that another tenant has (409, see "Enrollment" in

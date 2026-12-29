@@ -5788,9 +5788,7 @@ func RenewSCEPCertificates(
 
 		// >>> OPENFRAME(macos-enrollment): each tenant's devices keep its address — openframe/docs/macos-enrollment.md
 		if openframeSharedMode(ctx) {
-			if err := openframeRenewTenantsSCEP(ctx, ds, commander, logger, filteredAssocs, appConfig.OrgInfo.OrgName, scepChallenge, mdmPushCertTopic); err != nil {
-				return ctxerr.Wrap(ctx, err, "renewing the certificates of tenants")
-			}
+			openframeRenewTenantsSCEP(ctx, ds, commander, logger, filteredAssocs, appConfig.OrgInfo.OrgName, scepChallenge, mdmPushCertTopic)
 			filteredAssocs = nil
 		}
 		// <<< OPENFRAME(macos-enrollment)
