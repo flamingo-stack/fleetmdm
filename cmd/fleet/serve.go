@@ -230,7 +230,7 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 	// Handle server private key configuration - either direct or via AWS Secrets Manager.
 	config.Server.Validate(initFatal)
 
-	config.Openframe.Validate(initFatal) // OPENFRAME(windows-wstep): refuse a malformed tenant Cloud KMS key name — openframe/docs/mysql-multitenancy-feature.md
+	config.Openframe.Validate(initFatal) // OPENFRAME(windows-wstep): refuse a malformed Cloud KMS key name — openframe/docs/mysql-multitenancy-feature.md
 
 	// Retrieve private key from AWS Secrets Manager if specified
 	if config.Server.PrivateKeySecretArn != "" {
@@ -427,7 +427,7 @@ func runServeCmd(cmd *cobra.Command, configManager configpkg.Manager, debug, dev
 			}
 		}
 		if err := openframeUseTenantKMSKeys(cmd.Context(), &config, mds, logger); err != nil {
-			initFatal(err, "setting up the tenants' Cloud KMS keys")
+			initFatal(err, "setting up Cloud KMS for the tenants' Windows MDM WSTEP keys")
 		}
 		instanceSettings.ApplyTo(appCfg)
 	}

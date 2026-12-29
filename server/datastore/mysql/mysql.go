@@ -95,7 +95,7 @@ type Datastore struct {
 	// certificates and keys.
 	serverPrivateKey string
 
-	// >>> OPENFRAME(windows-wstep): each tenant's Windows MDM WSTEP key is wrapped with the tenant's own Cloud KMS key — openframe/docs/mysql-multitenancy-feature.md
+	// >>> OPENFRAME(windows-wstep): each tenant's Windows MDM WSTEP key is wrapped with Cloud KMS — openframe/docs/mysql-multitenancy-feature.md
 	openframeTenantKeys *openframeTenantKeys
 	// <<< OPENFRAME(windows-wstep)
 }

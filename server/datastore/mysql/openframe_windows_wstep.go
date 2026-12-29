@@ -1,4 +1,4 @@
-// >>> OPENFRAME(windows-wstep): one Windows MDM WSTEP pair per tenant, generated with its first enrollment, its key wrapped with the tenant's Cloud KMS key — openframe/docs/mysql-multitenancy-feature.md
+// >>> OPENFRAME(windows-wstep): one Windows MDM WSTEP pair per tenant, generated with its first enrollment, its key wrapped with Cloud KMS — openframe/docs/mysql-multitenancy-feature.md
 
 package mysql
 
@@ -44,8 +44,8 @@ type openframeWindowsWSTEPRow struct {
 	WrappedKey  []byte `db:"wrapped_key"`
 }
 
-// WithOpenframeTenantKeys makes the datastore wrap each tenant's Windows MDM WSTEP key with the tenant's
-// own Cloud KMS key, named by keyTemplate. Call it before the datastore serves requests.
+// WithOpenframeTenantKeys makes the datastore wrap each tenant's Windows MDM WSTEP key with the Cloud KMS
+// key named by keyTemplate, where {tenantId}, if present, becomes the tenant's uuid. Call it before the datastore serves requests.
 func (ds *Datastore) WithOpenframeTenantKeys(wrapper OpenframeKeyWrapper, keyTemplate string) {
 	ds.openframeTenantKeys = &openframeTenantKeys{wrapper: wrapper, keyTemplate: keyTemplate}
 }
@@ -85,7 +85,7 @@ func (ds *Datastore) OpenframeLoadWindowsWSTEP(
 		return certPEM, keyPEM, err
 	}
 	if ds.openframeTenantKeys == nil {
-		return nil, nil, ctxerr.New(ctx, "the tenant Cloud KMS key is required to store the Windows MDM WSTEP pair")
+		return nil, nil, ctxerr.New(ctx, "a Cloud KMS key is required to store the Windows MDM WSTEP pair")
 	}
 
 	var exists bool
@@ -196,8 +196,8 @@ func (ds *Datastore) openframeWrapWindowsWSTEP(ctx context.Context, teamID uint,
 	return &openframeWindowsWSTEPRow{Certificate: pair.certPEM, KMSKeyName: kmsKeyName, WrappedKey: wrapped}, nil
 }
 
-// openframeMoveWindowsWSTEP moves a pair stored encrypted with the server private key to the tenant's own
-// Cloud KMS key. The old rows go in the transaction that stores the new one, so the pair is never lost.
+// openframeMoveWindowsWSTEP moves a pair stored encrypted with the server private key to the Cloud KMS key.
+// The old rows go in the transaction that stores the new one, so the pair is never lost.
 func (ds *Datastore) openframeMoveWindowsWSTEP(ctx context.Context, teamID uint) (*openframeWindowsWSTEPPair, error) {
 	pair, err := ds.openframeServerKeyWindowsWSTEP(ctx, teamID)
 	if fleet.IsNotFound(err) {
@@ -232,9 +232,9 @@ func (ds *Datastore) openframeMoveWindowsWSTEP(ctx context.Context, teamID uint)
 		return ds.openframeUnwrapWindowsWSTEP(ctx, teamID)
 	}
 	if err != nil {
-		return nil, ctxerr.Wrap(ctx, err, "moving Windows MDM WSTEP pair to the tenant's Cloud KMS key")
+		return nil, ctxerr.Wrap(ctx, err, "moving Windows MDM WSTEP pair to its Cloud KMS key")
 	}
-	ds.logger.InfoContext(ctx, "Windows MDM WSTEP pair moved to the tenant's Cloud KMS key", "team_id", teamID, "kms_key", row.KMSKeyName)
+	ds.logger.InfoContext(ctx, "Windows MDM WSTEP pair moved to its Cloud KMS key", "team_id", teamID, "kms_key", row.KMSKeyName)
 	return pair, nil
 }
 
@@ -289,7 +289,7 @@ func (ds *Datastore) openframeTeamTenantUUID(ctx context.Context, teamID uint) (
 		return "", ctxerr.Wrapf(ctx, err, "reading team %d's tenant uuid", teamID)
 	}
 	if parsed, err := uuid.Parse(tenantUUID.String); err != nil || !strings.EqualFold(parsed.String(), tenantUUID.String) {
-		return "", ctxerr.Errorf(ctx, "team %d has no valid tenant uuid to name its Cloud KMS key", teamID)
+		return "", ctxerr.Errorf(ctx, "team %d has no valid tenant uuid to wrap its Windows MDM WSTEP key for", teamID)
 	}
 	return tenantUUID.String, nil
 }

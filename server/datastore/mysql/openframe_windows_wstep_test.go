@@ -106,7 +106,7 @@ func TestOpenframeLoadWindowsWSTEP(t *testing.T) {
 		return nil, nil, errors.New("a stored pair must not be generated again")
 	}
 
-	t.Run("each tenant generates once, wrapped with its own Cloud KMS key, without a server private key", func(t *testing.T) {
+	t.Run("each tenant generates once, wrapped with the key its uuid names, without a server private key", func(t *testing.T) {
 		server, wrapper := reset(t)
 		var calls atomic.Int32
 
@@ -175,6 +175,37 @@ func TestOpenframeLoadWindowsWSTEP(t *testing.T) {
 		wrapper.denied = nil
 		_, _, err = other.OpenframeGetWindowsWSTEP(ctx, teamA)
 		require.NoError(t, err, "the failure is not kept once the grant is there")
+	})
+
+	t.Run("servers with their own Cloud KMS keys serve only their own tenants", func(t *testing.T) {
+		reset(t)
+		const keyA, keyB = "projects/p/locations/l/keyRings/fleet/cryptoKeys/a", "projects/p/locations/l/keyRings/fleet/cryptoKeys/b"
+		serverOf := func(own, other string) *Datastore {
+			server := openframeTestServer(ds, nil, "")
+			server.WithOpenframeTenantKeys(&openframeFakeKeyWrapper{denied: map[string]bool{other: true}}, own)
+			return server
+		}
+		var calls atomic.Int32
+		_, pairA, err := serverOf(keyA, keyB).OpenframeLoadWindowsWSTEP(ctx, teamA, openframeFakeWSTEPPair(&calls))
+		require.NoError(t, err)
+		_, pairB, err := serverOf(keyB, keyA).OpenframeLoadWindowsWSTEP(ctx, teamB, openframeFakeWSTEPPair(&calls))
+		require.NoError(t, err)
+		require.Equal(t, keyA, storedRow(t, teamA).KMSKeyName)
+		require.Equal(t, append(openframeFakeWrapPrefix(keyA, "openframe/fleet/windows-wstep/v1/"+uuidA), pairA...), storedRow(t, teamA).WrappedKey)
+		require.Equal(t, keyB, storedRow(t, teamB).KMSKeyName)
+
+		serverA, serverB := serverOf(keyA, keyB), serverOf(keyB, keyA)
+		_, _, err = serverA.OpenframeLoadWindowsWSTEP(ctx, teamB, noNewPair)
+		require.ErrorContains(t, err, "permission denied on "+keyB)
+		_, _, err = serverB.OpenframeLoadWindowsWSTEP(ctx, teamA, noNewPair)
+		require.ErrorContains(t, err, "permission denied on "+keyA)
+
+		_, got, err := serverA.OpenframeGetWindowsWSTEP(ctx, teamA)
+		require.NoError(t, err)
+		require.Equal(t, pairA, got)
+		_, got, err = serverB.OpenframeGetWindowsWSTEP(ctx, teamB)
+		require.NoError(t, err)
+		require.Equal(t, pairB, got)
 	})
 
 	t.Run("a new pair is not stored when its key can't be wrapped and read back", func(t *testing.T) {
@@ -264,14 +295,14 @@ func TestOpenframeLoadWindowsWSTEP(t *testing.T) {
 
 		require.Zero(t, count(t, `SELECT COUNT(*) FROM openframe_windows_wstep`))
 		_, key, err := ds.OpenframeGetWindowsWSTEP(ctx, teamA)
-		require.NoError(t, err, "a server without the tenant key setting still reads it")
+		require.NoError(t, err, "a server without a Cloud KMS key still reads it")
 		require.Equal(t, "old-key", string(key))
 	})
 
-	t.Run("a server without the tenant key setting never generates", func(t *testing.T) {
+	t.Run("a server without a Cloud KMS key never generates", func(t *testing.T) {
 		reset(t)
 		_, _, err := ds.OpenframeLoadWindowsWSTEP(ctx, teamA, noNewPair)
-		require.ErrorContains(t, err, "tenant Cloud KMS key is required")
+		require.ErrorContains(t, err, "a Cloud KMS key is required")
 	})
 
 	t.Run("a team without a tenant uuid has no key", func(t *testing.T) {

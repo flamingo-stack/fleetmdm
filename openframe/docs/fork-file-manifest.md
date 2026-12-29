@@ -90,7 +90,7 @@ server/datastore/mysql/android_openframe_test.go
 server/datastore/mysql/apple_ota_openframe.go       # shared mode: refuse an Apple OTA enrollment while another tenant holds the device
 server/datastore/mysql/apple_ota_openframe_test.go
 server/datastore/mysql/windows_mdm_openframe_test.go
-server/datastore/mysql/openframe_windows_wstep.go   # shared mode: each tenant's Windows MDM WSTEP pair, generated with its first enrollment, its key wrapped with the tenant's Cloud KMS key
+server/datastore/mysql/openframe_windows_wstep.go   # shared mode: each tenant's Windows MDM WSTEP pair, generated with its first enrollment, its key wrapped with Cloud KMS
 server/datastore/mysql/openframe_windows_wstep_test.go
 server/datastore/mysql/migrations/openframe/20261229000001_AddWindowsWSTEPTable.go # openframe_windows_wstep, one pair per tenant team
 server/config/openframe_tenant_kms_key.go           # openframe.tenant_kms_key and its check
@@ -98,7 +98,7 @@ server/config/openframe_tenant_kms_key_test.go
 server/mdm/microsoft/openframe_wstep.go             # the WSTEP CA a tenant gets
 server/datastore/mysql/openframe_windows_mdm.go     # shared mode: a Windows MDM enrollment's tenant, re-enrollment and host link within it
 server/datastore/mysql/openframe_windows_mdm_test.go
-cmd/fleet/openframe_windows_wstep.go                # shared mode: boot refuses a configured WSTEP pair or a missing tenant Cloud KMS key setting; sets up the KMS client
+cmd/fleet/openframe_windows_wstep.go                # shared mode: boot refuses a configured WSTEP pair or a missing Cloud KMS key; sets up the KMS client
 cmd/fleet/openframe_windows_wstep_test.go
 server/fleet/openframe_windows_mdm.go               # the tenant's mdm.windows_server_url check
 server/fleet/openframe_windows_mdm_test.go

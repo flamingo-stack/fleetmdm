@@ -76,7 +76,7 @@ func TestOpenframeLoadServerPrivateKey(t *testing.T) {
 	}{
 		{"CreatesAndReloads", testOpenframeServerPrivateKeyCreatesAndReloads},
 		{"AnotherKeyAddsItsWrap", testOpenframeServerPrivateKeyAnotherKeyAddsItsWrap},
-		{"AnotherKeyCannotUnwrap", testOpenframeServerPrivateKeyAnotherKeyCannotUnwrap},
+		{"AnotherKeyStartsWithoutIt", testOpenframeServerPrivateKeyAnotherKeyStartsWithoutIt},
 		{"DecryptError", testOpenframeServerPrivateKeyDecryptError},
 		{"RefusesOverEncryptedData", testOpenframeServerPrivateKeyRefusesOverEncryptedData},
 		{"ConcurrentStartsAgree", testOpenframeServerPrivateKeyConcurrentStartsAgree},
@@ -146,7 +146,7 @@ func testOpenframeServerPrivateKeyAnotherKeyAddsItsWrap(t *testing.T, ds *Datast
 	require.Equal(t, before, wrapper.encrypts.Load())
 }
 
-func testOpenframeServerPrivateKeyAnotherKeyCannotUnwrap(t *testing.T, ds *Datastore) {
+func testOpenframeServerPrivateKeyAnotherKeyStartsWithoutIt(t *testing.T, ds *Datastore) {
 	ctx := t.Context()
 	db := ds.writer(ctx)
 
@@ -155,11 +155,24 @@ func testOpenframeServerPrivateKeyAnotherKeyCannotUnwrap(t *testing.T, ds *Datas
 
 	other := "projects/p/locations/l/keyRings/r/cryptoKeys/other"
 	denied := &openframeFakeKeyWrapper{denied: map[string]bool{openframeTestKMSKey: true}}
-	_, err = OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, denied, other, openframeFixedKey("key-b"))
-	require.ErrorContains(t, err, "no server private key is wrapped with "+other+" yet")
-	require.ErrorContains(t, err, "permission denied on "+openframeTestKMSKey)
+	var logs strings.Builder
+	key, err := OpenframeLoadServerPrivateKey(ctx, db, slog.New(slog.NewTextHandler(&logs, nil)), denied, other, func() (string, error) {
+		t.Fatal("a second server private key must not be generated")
+		return "", nil
+	})
+	require.NoError(t, err)
+	require.Empty(t, key)
+	require.Contains(t, logs.String(), "level=WARN")
+	require.Contains(t, logs.String(), "starting without the server private key")
+	require.Contains(t, logs.String(), "kms_key="+other)
+	require.Contains(t, logs.String(), "permission denied on "+openframeTestKMSKey)
 	require.Zero(t, denied.encrypts.Load())
 	require.Len(t, openframeStoredServerPrivateKeyWraps(t, db), 1)
+
+	key, err = OpenframeLoadServerPrivateKey(ctx, db, openframeDiscardLogger, &openframeFakeKeyWrapper{}, other, openframeFixedKey("key-b"))
+	require.NoError(t, err)
+	require.Equal(t, "key-a", key, "the next start adds the wrap once it can unwrap a stored one")
+	require.Len(t, openframeStoredServerPrivateKeyWraps(t, db), 2)
 }
 
 func testOpenframeServerPrivateKeyDecryptError(t *testing.T, ds *Datastore) {

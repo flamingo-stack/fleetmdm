@@ -1,4 +1,4 @@
-// OPENFRAME(windows-wstep): each tenant's Windows MDM WSTEP pair, its key wrapped with the tenant's Cloud KMS key — openframe/docs/mysql-multitenancy-feature.md
+// OPENFRAME(windows-wstep): each tenant's Windows MDM WSTEP pair, its key wrapped with Cloud KMS — openframe/docs/mysql-multitenancy-feature.md
 package openframe
 
 import (

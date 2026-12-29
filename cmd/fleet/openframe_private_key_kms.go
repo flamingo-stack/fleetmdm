@@ -48,6 +48,9 @@ func openframeServerPrivateKeyFromKMS(
 		initFatal(err, "load server private key through Cloud KMS")
 		return ""
 	}
+	if key == "" {
+		return ""
+	}
 	logger.InfoContext(ctx, "server private key loaded through Cloud KMS", "kms_key", cfg.Server.PrivateKeyKMSKey)
 	return key
 }
