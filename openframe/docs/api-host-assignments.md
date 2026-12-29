@@ -178,6 +178,26 @@ POST /api/v1/fleet/queries/{query_id}/hosts
 }
 ```
 
+A host id that does not exist, or that belongs to another tenant, rejects the whole list with `400` and nothing is
+assigned. To assign the others anyway, set `skip_unknown` (default `false`):
+
+```json
+{
+  "host_ids": [1, 2, 17],
+  "skip_unknown": true
+}
+```
+
+```json
+{
+  "added": 2,
+  "unknown_host_ids": [17]
+}
+```
+
+`unknown_host_ids` lists the skipped ids and is left out when there are none. If every id is unknown, the response is
+still `200` with `"added": 0`. Only this endpoint takes `skip_unknown`; replace and the policy endpoints do not.
+
 ---
 
 ### Remove hosts from a query

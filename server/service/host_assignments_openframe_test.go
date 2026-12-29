@@ -10,6 +10,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
@@ -58,7 +59,7 @@ func TestOpenframeHostAssignmentsRequireOpenframeMode(t *testing.T) {
 		"RemovePolicyHosts":  func() error { _, err := svc.RemovePolicyHosts(ctx, 1, []uint{1}); return err },
 		"ReplacePolicyHosts": func() error { return svc.ReplacePolicyHosts(ctx, 1, []uint{1}) },
 		"ListPolicyHosts":    func() error { _, _, err := svc.ListPolicyHosts(ctx, 1, fleet.ListOptions{}); return err },
-		"AddQueryHosts":      func() error { _, err := svc.AddQueryHosts(ctx, 1, []uint{1}); return err },
+		"AddQueryHosts":      func() error { _, _, err := svc.AddQueryHosts(ctx, 1, []uint{1}, false); return err },
 		"RemoveQueryHosts":   func() error { _, err := svc.RemoveQueryHosts(ctx, 1, []uint{1}); return err },
 		"ReplaceQueryHosts":  func() error { return svc.ReplaceQueryHosts(ctx, 1, []uint{1}) },
 		"ListQueryHosts":     func() error { _, _, err := svc.ListQueryHosts(ctx, 1, fleet.ListOptions{}); return err },
@@ -194,19 +195,67 @@ func TestOpenframeQueryHostAssignments(t *testing.T) {
 			gotQueryID, gotHostIDs = queryID, hostIDs
 			return uint(len(hostIDs)), nil
 		}
-		n, err := svc.AddQueryHosts(adminCtx, 1, []uint{2, 3})
+		n, unknown, err := svc.AddQueryHosts(adminCtx, 1, []uint{2, 3}, false)
 		require.NoError(t, err)
+		require.Empty(t, unknown)
 		require.Equal(t, uint(2), n)
 		require.Equal(t, uint(1), gotQueryID)
 		require.Equal(t, []uint{2, 3}, gotHostIDs)
 
-		_, err = svc.AddQueryHosts(adminCtx, 1, []uint{99})
-		require.Error(t, err, "host 99 does not exist")
+		ds.AddQueryHostsFuncInvoked = false
+		_, _, err = svc.AddQueryHosts(adminCtx, 1, []uint{2, 99}, false)
+		var br *fleet.BadRequestError
+		require.ErrorAs(t, err, &br, "host 99 does not exist")
+		require.False(t, ds.AddQueryHostsFuncInvoked, "one unknown host must reject the whole list by default")
+	})
+
+	t.Run("add with skip_unknown assigns the hosts that exist", func(t *testing.T) {
+		svc, ds, adminCtx, _ := newHostAssignmentTestSvc(t)
+		var gotHostIDs []uint
+		ds.AddQueryHostsFunc = func(ctx context.Context, queryID uint, hostIDs []uint) (uint, error) {
+			gotHostIDs = hostIDs
+			return uint(len(hostIDs)), nil
+		}
+		n, unknown, err := svc.AddQueryHosts(adminCtx, 1, []uint{99, 2, 3, 2, 98, 99}, true)
+		require.NoError(t, err)
+		require.Equal(t, uint(2), n)
+		require.Equal(t, []uint{2, 3}, gotHostIDs)
+		require.Equal(t, []uint{99, 98}, unknown)
+	})
+
+	t.Run("add with skip_unknown writes nothing when no host exists", func(t *testing.T) {
+		svc, ds, adminCtx, _ := newHostAssignmentTestSvc(t)
+		n, unknown, err := svc.AddQueryHosts(adminCtx, 1, []uint{98, 99}, true)
+		require.NoError(t, err)
+		require.Zero(t, n)
+		require.Equal(t, []uint{98, 99}, unknown)
+		require.False(t, ds.AddQueryHostsFuncInvoked)
+	})
+
+	t.Run("add with skip_unknown still returns datastore errors", func(t *testing.T) {
+		svc, ds, adminCtx, _ := newHostAssignmentTestSvc(t)
+		ds.ListHostsLiteByIDsFunc = func(ctx context.Context, ids []uint) ([]*fleet.Host, error) {
+			return nil, errors.New("boom")
+		}
+		_, _, err := svc.AddQueryHosts(adminCtx, 1, []uint{1}, true)
+		require.ErrorContains(t, err, "boom")
+		require.False(t, ds.AddQueryHostsFuncInvoked)
+	})
+
+	t.Run("the response names unknown hosts only when there are some", func(t *testing.T) {
+		plain, err := json.Marshal(addQueryHostsResponse{Added: 2})
+		require.NoError(t, err)
+		require.JSONEq(t, `{"added": 2}`, string(plain))
+		partial, err := json.Marshal(addQueryHostsResponse{Added: 2, UnknownHostIDs: []uint{17}})
+		require.NoError(t, err)
+		require.JSONEq(t, `{"added": 2, "unknown_host_ids": [17]}`, string(partial))
 	})
 
 	t.Run("observer cannot write assignments", func(t *testing.T) {
 		svc, ds, _, observerCtx := newHostAssignmentTestSvc(t)
-		_, err := svc.AddQueryHosts(observerCtx, 1, []uint{1})
+		_, _, err := svc.AddQueryHosts(observerCtx, 1, []uint{1}, false)
+		require.Error(t, err)
+		_, _, err = svc.AddQueryHosts(observerCtx, 1, []uint{1}, true)
 		require.Error(t, err)
 		_, err = svc.RemoveQueryHosts(observerCtx, 1, []uint{1})
 		require.Error(t, err)

@@ -978,43 +978,61 @@ func (svc *Service) GetQuerySpec(ctx context.Context, teamID *uint, name string)
 type addQueryHostsRequest struct {
 	QueryID uint   `url:"id"`
 	HostIDs []uint `json:"host_ids"`
+	// SkipUnknown assigns the hosts that exist and reports the rest instead of rejecting the whole list.
+	SkipUnknown bool `json:"skip_unknown"`
 }
 
 type addQueryHostsResponse struct {
-	Added uint  `json:"added"`
-	Err   error `json:"error,omitempty"`
+	Added          uint   `json:"added"`
+	UnknownHostIDs []uint `json:"unknown_host_ids,omitempty"`
+	Err            error  `json:"error,omitempty"`
 }
 
 func (r addQueryHostsResponse) Error() error { return r.Err }
 
 func addQueryHostsEndpoint(ctx context.Context, request interface{}, svc fleet.Service) (fleet.Errorer, error) {
 	req := request.(*addQueryHostsRequest)
-	n, err := svc.AddQueryHosts(ctx, req.QueryID, req.HostIDs)
+	n, unknown, err := svc.AddQueryHosts(ctx, req.QueryID, req.HostIDs, req.SkipUnknown)
 	if err != nil {
 		return addQueryHostsResponse{Err: err}, nil
 	}
-	return addQueryHostsResponse{Added: n}, nil
+	return addQueryHostsResponse{Added: n, UnknownHostIDs: unknown}, nil
 }
 
-func (svc *Service) AddQueryHosts(ctx context.Context, queryID uint, hostIDs []uint) (uint, error) {
+func (svc *Service) AddQueryHosts(ctx context.Context, queryID uint, hostIDs []uint, skipUnknown bool) (uint, []uint, error) {
 	if !fleet.IsOpenframeMode() {
-		return 0, &fleet.BadRequestError{Message: "openframe mode is not enabled"}
+		return 0, nil, &fleet.BadRequestError{Message: "openframe mode is not enabled"}
 	}
 
 	query, err := svc.ds.Query(ctx, queryID)
 	if err != nil {
 		setAuthCheckedOnPreAuthErr(ctx)
-		return 0, err
+		return 0, nil, err
 	}
 	if err := svc.authz.Authorize(ctx, query, fleet.ActionWrite); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 
-	if err := verifyHostsToAssociate(ctx, svc.ds, hostIDs); err != nil {
-		return 0, ctxerr.Wrap(ctx, err, "verify hosts to add")
+	if !skipUnknown {
+		if err := verifyHostsToAssociate(ctx, svc.ds, hostIDs); err != nil {
+			return 0, nil, ctxerr.Wrap(ctx, err, "verify hosts to add")
+		}
+		added, err := svc.ds.AddQueryHosts(ctx, queryID, hostIDs)
+		return added, nil, err
 	}
 
-	return svc.ds.AddQueryHosts(ctx, queryID, hostIDs)
+	known, unknown, err := splitKnownHosts(ctx, svc.ds, hostIDs)
+	if err != nil {
+		return 0, nil, ctxerr.Wrap(ctx, err, "find hosts to add")
+	}
+	if len(known) == 0 {
+		return 0, unknown, nil
+	}
+	added, err := svc.ds.AddQueryHosts(ctx, queryID, known)
+	if err != nil {
+		return 0, nil, err
+	}
+	return added, unknown, nil
 }
 
 type removeQueryHostsRequest struct {

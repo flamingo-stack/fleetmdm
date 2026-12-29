@@ -206,7 +206,7 @@ type DeleteQueryByIDFunc func(ctx context.Context, id uint) error
 
 type DeleteQueriesFunc func(ctx context.Context, ids []uint) (uint, error)
 
-type AddQueryHostsFunc func(ctx context.Context, queryID uint, hostIDs []uint) (uint, error)
+type AddQueryHostsFunc func(ctx context.Context, queryID uint, hostIDs []uint, skipUnknown bool) (added uint, unknown []uint, err error)
 
 type RemoveQueryHostsFunc func(ctx context.Context, queryID uint, hostIDs []uint) (uint, error)
 
@@ -3095,11 +3095,11 @@ func (s *Service) DeleteQueries(ctx context.Context, ids []uint) (uint, error) {
 	return s.DeleteQueriesFunc(ctx, ids)
 }
 
-func (s *Service) AddQueryHosts(ctx context.Context, queryID uint, hostIDs []uint) (uint, error) {
+func (s *Service) AddQueryHosts(ctx context.Context, queryID uint, hostIDs []uint, skipUnknown bool) (added uint, unknown []uint, err error) {
 	s.mu.Lock()
 	s.AddQueryHostsFuncInvoked = true
 	s.mu.Unlock()
-	return s.AddQueryHostsFunc(ctx, queryID, hostIDs)
+	return s.AddQueryHostsFunc(ctx, queryID, hostIDs, skipUnknown)
 }
 
 func (s *Service) RemoveQueryHosts(ctx context.Context, queryID uint, hostIDs []uint) (uint, error) {
