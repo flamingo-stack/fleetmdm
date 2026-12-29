@@ -42,6 +42,7 @@ func TestAllOpenframeMigrationsRegistered(t *testing.T) {
 		20261213000001, // AddDiskEncryptionKeyProtectorID
 		20261215000001, // AddHostMDMTable
 		20261220000001, // AddServerPrivateKeyWrapsTable
+		20261229000001, // AddWindowsWSTEPTable
 	}
 
 	var got []int64
