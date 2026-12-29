@@ -1317,6 +1317,16 @@ type Datastore interface {
 	OpenframeCancelLostMacOSCommands(ctx context.Context, hostUUID string) ([]OpenframeMacOSLostCommands, error)
 	// <<< OPENFRAME(macos-wipe)
 
+	// >>> OPENFRAME(macos-enrollment): Mac enrollment per tenant — openframe/docs/macos-enrollment.md
+	// OpenframeRecordMacOSHostMDM copies the MDM enrollment of the Mac to the table OpenFrame reads.
+	OpenframeRecordMacOSHostMDM(ctx context.Context, hostID uint) error
+	// OpenframeRecordMacOSMDMCheckIn records an MDM check-in of the Mac in the tenant it enrolled into, at most once
+	// every 15 minutes.
+	OpenframeRecordMacOSMDMCheckIn(ctx context.Context, hostUUID string) error
+	// OpenframeAppleEnrollmentTeams returns the tenant each Apple device enrolled into, by its hardware UUID.
+	OpenframeAppleEnrollmentTeams(ctx context.Context, hostUUIDs []string) (map[string]uint, error)
+	// <<< OPENFRAME(macos-enrollment)
+
 	// >>> OPENFRAME(enroll-machine-identity)
 	// OpenframeRefuseSharedHardwareUUID refuses the MDM enrollment of a host whose hardware UUID another host of its team
 	// shares.

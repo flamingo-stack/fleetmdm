@@ -4090,6 +4090,7 @@ func (svc *MDMAppleCheckinAndCommandService) runCommandHandlers(ctx context.Cont
 //
 // [1]: https://developer.apple.com/documentation/devicemanagement/commands_and_queries
 func (svc *MDMAppleCheckinAndCommandService) CommandAndReportResults(r *mdm.Request, cmdResult *mdm.CommandResults) (*mdm.Command, error) {
+	svc.openframeRecordMacOSMDMCheckIn(r) // OPENFRAME(macos-enrollment): the Mac's last check-in — openframe/docs/macos-enrollment.md
 	if cmdResult.Status == "Idle" {
 		// NOTE: iPhone/iPod/iPad devices that are still enroled in Fleet's MDM but have
 		// been deleted from Fleet (no host entry) will still send checkin
@@ -5785,6 +5786,15 @@ func RenewSCEPCertificates(
 			filteredAssocs = append(filteredAssocs, assoc)
 		}
 
+		// >>> OPENFRAME(macos-enrollment): each tenant's devices keep its address — openframe/docs/macos-enrollment.md
+		if openframeSharedMode(ctx) {
+			if err := openframeRenewTenantsSCEP(ctx, ds, commander, logger, filteredAssocs, appConfig.OrgInfo.OrgName, scepChallenge, mdmPushCertTopic); err != nil {
+				return ctxerr.Wrap(ctx, err, "renewing the certificates of tenants")
+			}
+			filteredAssocs = nil
+		}
+		// <<< OPENFRAME(macos-enrollment)
+
 		if len(filteredAssocs) > 0 {
 			profile, err := apple_mdm.GenerateEnrollmentProfileMobileconfig(
 				appConfig.OrgInfo.OrgName,
@@ -6726,7 +6736,13 @@ func (svc *Service) GetOTAProfile(ctx context.Context, enrollSecret, idpUUID str
 		)
 	}
 
-	profBytes, err := apple_mdm.GenerateOTAEnrollmentProfileMobileconfig(cfg.OrgInfo.OrgName, cfg.MDMUrl(), enrollSecret, idpUUID)
+	// >>> OPENFRAME(macos-enrollment): the address of the secret's tenant — openframe/docs/macos-enrollment.md
+	serverURL, err := openframeOTAProfileServerURL(ctx, svc.ds, enrollSecret, cfg.MDMUrl())
+	if err != nil {
+		return nil, err
+	}
+	profBytes, err := apple_mdm.GenerateOTAEnrollmentProfileMobileconfig(cfg.OrgInfo.OrgName, serverURL, enrollSecret, idpUUID)
+	// <<< OPENFRAME(macos-enrollment)
 	if err != nil {
 		return nil, ctxerr.Wrap(ctx, err, "generating ota mobileconfig file")
 	}
@@ -6871,7 +6887,12 @@ func (svc *Service) MDMAppleProcessOTAEnrollment(
 		return nil, ctxerr.Wrap(ctx, err, "reading app config")
 	}
 
-	mdmURL := appCfg.MDMUrl()
+	// >>> OPENFRAME(macos-enrollment): the address of the secret's tenant — openframe/docs/macos-enrollment.md
+	mdmURL, err := openframeAppleProtocolServerURL(ctx, svc.ds, enrollSecretInfo.GetTeamID(), appCfg.MDMUrl())
+	if err != nil {
+		return nil, err
+	}
+	// <<< OPENFRAME(macos-enrollment)
 
 	// if the root signer was issued by Apple's CA, it means we're in the
 	// first phase and we should return a SCEP payload.

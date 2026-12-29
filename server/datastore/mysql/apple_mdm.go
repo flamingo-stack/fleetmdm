@@ -1940,7 +1940,12 @@ func upsertMDMAppleHostMDMInfoDB(ctx context.Context, tx sqlx.ExtContext, appCfg
 		INSERT INTO host_mdm (enrolled, server_url, installed_from_dep, mdm_id, is_server, host_id, is_personal_enrollment) VALUES %s
 		ON DUPLICATE KEY UPDATE enrolled = VALUES(enrolled)`, strings.Join(parts, ",")), args...)
 
-	return ctxerr.Wrap(ctx, err, "upsert host mdm info")
+	// >>> OPENFRAME(macos-enrollment): MDM facts of Macs — openframe/docs/macos-enrollment.md
+	if err != nil {
+		return ctxerr.Wrap(ctx, err, "upsert host mdm info")
+	}
+	return openframeRecordMacOSHostsMDM(ctx, tx, fleet.WellKnownMDMFleet, hostIDs...)
+	// <<< OPENFRAME(macos-enrollment)
 }
 
 func upsertMDMAppleHostLabelMembershipDB(ctx context.Context, tx sqlx.ExtContext, logger *slog.Logger, hosts ...fleet.Host) error {
@@ -2068,6 +2073,11 @@ func (ds *Datastore) MDMTurnOff(ctx context.Context, uuid string) (users []*flee
 		if err != nil {
 			return ctxerr.Wrap(ctx, err, "clearing host_mdm for host")
 		}
+		// >>> OPENFRAME(macos-enrollment): MDM facts of Macs — openframe/docs/macos-enrollment.md
+		if err := openframeRecordMacOSHostsMDM(ctx, tx, "", host.ID); err != nil {
+			return err
+		}
+		// <<< OPENFRAME(macos-enrollment)
 
 		// Since the host is unenrolled, delete all profiles assigned to the
 		// host manually, the device won't Acknowledge any more requests (eg:

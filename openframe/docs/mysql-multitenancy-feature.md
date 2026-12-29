@@ -438,7 +438,8 @@ Flag-parsing / mode-precedence unit tests in `server/fleet/openframe_test.go`. M
   Android signup callback and Pub/Sub push URLs and the APNs CSR all take the server URL or org
   name from the instance row; set them with `FLEET_OPENFRAME_INSTANCE_SERVER_URL` and
   `FLEET_OPENFRAME_INSTANCE_ORG_NAME` (see "Helm / config wiring"). A non-empty
-  `mdm.apple_server_url` on the instance row still takes precedence for Apple MDM. Windows MDM URLs
+  `mdm.apple_server_url` on the instance row still takes precedence for Apple MDM. Windows MDM URLs, and
+  those of Apple devices enrolled through a tenant's link ([macos-enrollment.md](macos-enrollment.md)),
   come from each tenant's `mdm.windows_server_url` instead (see "Helm / config wiring").
 - **Any tenant can obtain a device identity for the shared SCEP CA** — the SCEP challenge is
   instance-wide and is embedded in every tenant's OTA profile, and nanomdm accepts an Authenticate

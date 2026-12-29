@@ -4,7 +4,7 @@ Fleet keeps a Windows host's MDM enrollment in `host_mdm` and its BitLocker stat
 host's team, `host_disks` is rewritten on every detail refresh, and some facts are not kept at all: the edition
 (Windows Home), why fleetd failed to enroll the PC, and when the PC last called the MDM server. The fork keeps them in
 `openframe_host_mdm`, one row per Windows host with its tenant team, written only when a fact changes, so that the
-table can be captured by the CDC connector.
+table can be captured by the CDC connector. Macs have rows in the same table: [macos-enrollment.md](macos-enrollment.md).
 
 Written only in shared mode with Windows MDM on (`mdm.windows_enabled_and_configured`, which
 `FLEET_OPENFRAME_INSTANCE_WINDOWS_MDM_ENABLED` sets). Otherwise everything below is upstream's: the `mdm_windows` query
