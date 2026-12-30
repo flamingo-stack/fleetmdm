@@ -113,6 +113,25 @@ func TestOpenframeHostWindowsMDMEnrollError(t *testing.T) {
 	require.Len(t, []rune(f.hostMDMRow(t, h).EnrollError), fleet.OpenframeWindowsMDMEnrollErrorMaxLength)
 }
 
+func TestOpenframeHostWindowsMDMRefusalReasonStays(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	h := f.host(t, "hm-refused", "uuid-hm-refused", f.teamA.ID)
+	ctx := openframeSharedCtx(t.Context())
+	record := func(enrollError string) string {
+		require.NoError(t, f.ds.OpenframeRecordWindowsMDMEnrollError(ctx, h.ID, enrollError))
+		return f.hostMDMRow(t, h).EnrollError
+	}
+	const bareCode = "RegisterDeviceWithManagement failed (0x80180008)"
+	refusal := fleet.OpenframeWindowsMDMRefusalPrefix + "another host has the uuid"
+
+	require.Equal(t, bareCode, record(bareCode), "without a reason from Fleet the code is all there is")
+	require.Equal(t, refusal, record(refusal))
+	refusedAt := f.hostMDMRow(t, h).EnrollErrorAt
+	require.Equal(t, refusal, record(bareCode))
+	require.Equal(t, refusedAt, f.hostMDMRow(t, h).EnrollErrorAt)
+	require.Equal(t, "failed (0x80070525)", record("failed (0x80070525)"), "another error replaces the reason")
+}
+
 func TestOpenframeHostBitLocker(t *testing.T) {
 	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
 	h := f.host(t, "hm-a", "uuid-hm-a", f.teamA.ID)

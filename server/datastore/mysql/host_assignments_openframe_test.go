@@ -68,6 +68,14 @@ func TestOpenframeHostAssignmentTeamFence(t *testing.T) {
 		require.True(t, fleet.IsNotFound(err), "list foreign policy hosts must be NotFound, got %v", err)
 	})
 
+	t.Run("a foreign host reads as nonexistent", func(t *testing.T) {
+		// AddQueryHosts with skip_unknown relies on this to report another tenant's host id as unknown.
+		hosts, err := ds.ListHostsLiteByIDs(ctxA, []uint{hostA.ID, hostB.ID})
+		require.NoError(t, err)
+		require.Len(t, hosts, 1)
+		require.Equal(t, hostA.ID, hosts[0].ID)
+	})
+
 	t.Run("query assignment", func(t *testing.T) {
 		n, err := ds.AddQueryHosts(ctxA, qA.ID, []uint{hostA.ID, hostB.ID})
 		require.NoError(t, err)

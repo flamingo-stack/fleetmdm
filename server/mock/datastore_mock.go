@@ -858,7 +858,9 @@ type OpenframeGetWindowsWSTEPFunc func(ctx context.Context, teamID uint) (certPE
 
 type OpenframeMDMWindowsEnrollmentTeamIDFunc func(ctx context.Context, enrollmentID uint) (*uint, error)
 
-type OpenframeMDMWindowsPrepareEnrollmentFunc func(ctx context.Context, hostUUID string, mdmDeviceHWID string, mdmDeviceID string, teamID uint) error
+type OpenframeMDMWindowsPrepareEnrollmentFunc func(ctx context.Context, hostID uint, hostUUID string, mdmDeviceHWID string, mdmDeviceID string, teamID uint) error
+
+type OpenframeReleaseStaleHardwareUUIDFunc func(ctx context.Context, hostID uint, mdmDeviceID string) error
 
 type OpenframeUpdateMDMWindowsEnrollmentHostFunc func(ctx context.Context, hostID uint, mdmDeviceID string) (bool, error)
 
@@ -3454,6 +3456,9 @@ type DataStore struct {
 
 	OpenframeMDMWindowsPrepareEnrollmentFunc        OpenframeMDMWindowsPrepareEnrollmentFunc
 	OpenframeMDMWindowsPrepareEnrollmentFuncInvoked bool
+
+	OpenframeReleaseStaleHardwareUUIDFunc        OpenframeReleaseStaleHardwareUUIDFunc
+	OpenframeReleaseStaleHardwareUUIDFuncInvoked bool
 
 	OpenframeUpdateMDMWindowsEnrollmentHostFunc        OpenframeUpdateMDMWindowsEnrollmentHostFunc
 	OpenframeUpdateMDMWindowsEnrollmentHostFuncInvoked bool
@@ -8387,11 +8392,18 @@ func (s *DataStore) OpenframeMDMWindowsEnrollmentTeamID(ctx context.Context, enr
 	return s.OpenframeMDMWindowsEnrollmentTeamIDFunc(ctx, enrollmentID)
 }
 
-func (s *DataStore) OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, hostUUID string, mdmDeviceHWID string, mdmDeviceID string, teamID uint) error {
+func (s *DataStore) OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, hostID uint, hostUUID string, mdmDeviceHWID string, mdmDeviceID string, teamID uint) error {
 	s.mu.Lock()
 	s.OpenframeMDMWindowsPrepareEnrollmentFuncInvoked = true
 	s.mu.Unlock()
-	return s.OpenframeMDMWindowsPrepareEnrollmentFunc(ctx, hostUUID, mdmDeviceHWID, mdmDeviceID, teamID)
+	return s.OpenframeMDMWindowsPrepareEnrollmentFunc(ctx, hostID, hostUUID, mdmDeviceHWID, mdmDeviceID, teamID)
+}
+
+func (s *DataStore) OpenframeReleaseStaleHardwareUUID(ctx context.Context, hostID uint, mdmDeviceID string) error {
+	s.mu.Lock()
+	s.OpenframeReleaseStaleHardwareUUIDFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeReleaseStaleHardwareUUIDFunc(ctx, hostID, mdmDeviceID)
 }
 
 func (s *DataStore) OpenframeUpdateMDMWindowsEnrollmentHost(ctx context.Context, hostID uint, mdmDeviceID string) (bool, error) {

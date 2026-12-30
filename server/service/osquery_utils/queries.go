@@ -3289,6 +3289,9 @@ func directIngestMDMDeviceIDWindows(ctx context.Context, logger *slog.Logger, ho
 func LinkWindowsHostMDMEnrollment(ctx context.Context, logger *slog.Logger, ds fleet.Datastore, hostID uint, hostUUID, mdmDeviceID string) (bool, error) {
 	// >>> OPENFRAME(enroll-machine-identity): no MDM link for a host whose hardware UUID another host of its team shares — openframe/docs/enroll-machine-identity.md
 	if fleet.IsOpenframeModeContext(ctx) {
+		if err := ds.OpenframeReleaseStaleHardwareUUID(ctx, hostID, mdmDeviceID); err != nil {
+			return false, err
+		}
 		if err := ds.OpenframeRefuseSharedHardwareUUID(ctx, hostID, hostUUID); err != nil {
 			return false, err
 		}

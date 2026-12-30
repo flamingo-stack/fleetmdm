@@ -141,21 +141,21 @@ func TestOpenframeMDMWindowsReenrollmentStaysInTenant(t *testing.T) {
 		return f.count(t, `SELECT COUNT(*) FROM mdm_windows_enrollments WHERE mdm_hardware_id = 'hw-1'`)
 	}
 
-	err := f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.UUID, "hw-1", "dev-b", f.teamB.ID)
+	err := f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.ID, hostB.UUID, "hw-1", "dev-b", f.teamB.ID)
 	var conflict *fleet.ConflictError
 	require.ErrorAs(t, err, &conflict, "another tenant's hardware id is refused, not treated as new")
 	require.Equal(t, 1, enrollments(), "tenant A's enrollment stays")
 	require.Equal(t, 1, actions(hostA))
 	require.Equal(t, 1, upcoming(hostA))
 
-	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.UUID, "hw-1", "dev-1", f.teamA.ID))
+	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.ID, hostA.UUID, "hw-1", "dev-1", f.teamA.ID))
 	require.Zero(t, enrollments())
 	require.Zero(t, actions(hostA))
 	require.Zero(t, upcoming(hostA))
 	require.Equal(t, 1, actions(hostB), "tenant B's host keeps its lock state")
 	require.Equal(t, 1, upcoming(hostB), "tenant B's host keeps its activities")
 
-	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.UUID, "hw-1", "dev-1", f.teamA.ID),
+	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.ID, hostA.UUID, "hw-1", "dev-1", f.teamA.ID),
 		"a first enrollment has nothing to remove")
 }
 
@@ -169,18 +169,118 @@ func TestOpenframeMDMWindowsReenrollmentAfterOldTenantDeletesHost(t *testing.T) 
 	var conflict *fleet.ConflictError
 
 	hostB := f.host(t, "moved-b", "uuid-moved-b", f.teamB.ID)
-	require.ErrorAs(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.UUID, "hw-moved", "dev-moved-b", f.teamB.ID), &conflict,
+	require.ErrorAs(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.ID, hostB.UUID, "hw-moved", "dev-moved-b", f.teamB.ID), &conflict,
 		"while tenant A has the host, the device stays A's")
 
 	require.NoError(t, f.ds.DeleteHost(ctx, hostA.ID))
-	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.UUID, "hw-moved", "dev-moved-b", f.teamB.ID),
+	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.ID, hostB.UUID, "hw-moved", "dev-moved-b", f.teamB.ID),
 		"once tenant A deleted the host, its enrollment is released")
 	require.Zero(t, f.count(t, `SELECT COUNT(*) FROM mdm_windows_enrollments WHERE mdm_hardware_id = 'hw-moved'`))
 
 	f.enroll(t, "hw-moved-2", "dev-moved-2", "uuid-moved-2", &f.teamA.ID)
 	hostB2 := f.host(t, "moved-b2", "uuid-moved-2", f.teamB.ID)
-	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB2.UUID, "hw-new", "dev-new", f.teamB.ID),
+	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB2.ID, hostB2.UUID, "hw-new", "dev-new", f.teamB.ID),
 		"tenant A's released enrollment with the hardware uuid does not block tenant B")
+}
+
+func (f *openframeWindowsMDMFixture) reported(t *testing.T, h *fleet.Host, serial string, ago time.Duration) {
+	f.exec(t, `UPDATE hosts SET hardware_serial = ? WHERE id = ?`, serial, h.ID)
+	f.exec(t, `REPLACE INTO host_seen_times (host_id, seen_time) VALUES (?, ?)`, h.ID, time.Now().UTC().Add(-ago))
+}
+
+func (f *openframeWindowsMDMFixture) hostUUID(t *testing.T, h *fleet.Host) string {
+	var hostUUID string
+	require.NoError(t, sqlx.GetContext(t.Context(), f.ds.writer(t.Context()), &hostUUID, `SELECT uuid FROM hosts WHERE id = ?`, h.ID))
+	return hostUUID
+}
+
+func TestOpenframeMDMWindowsEnrollmentReleasesStaleHost(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	const stale = 25 * time.Hour
+	for _, tc := range []struct {
+		name          string
+		otherTenant   bool
+		currentSerial string
+		staleSerial   string
+		staleSeen     time.Duration
+		stalePlatform string
+		enrolledHW    string
+		refused       bool
+	}{
+		{name: "same tenant", currentSerial: "SN-1", staleSerial: "SN-1", staleSeen: stale},
+		{name: "another tenant", otherTenant: true, currentSerial: "SN-1", staleSerial: "SN-1", staleSeen: stale},
+		{name: "enrolled as the same device", currentSerial: "SN-1", staleSerial: "SN-1", staleSeen: stale, enrolledHW: "hw-stale"},
+		{name: "still reports", currentSerial: "SN-1", staleSerial: "SN-1", staleSeen: 23 * time.Hour, refused: true},
+		{name: "another serial", currentSerial: "SN-1", staleSerial: "SN-2", staleSeen: stale, refused: true},
+		{name: "no serial", staleSeen: stale, refused: true},
+		{name: "vendor default serial", currentSerial: "Default string", staleSerial: "Default string", staleSeen: stale, refused: true},
+		{name: "not a Windows host", currentSerial: "SN-1", staleSerial: "SN-1", staleSeen: stale, stalePlatform: "ubuntu", refused: true},
+		{name: "enrolled as another device", currentSerial: "SN-1", staleSerial: "SN-1", staleSeen: stale, enrolledHW: "hw-other", refused: true},
+		{name: "enrolled in another tenant", otherTenant: true, currentSerial: "SN-1", staleSerial: "SN-1", staleSeen: stale, enrolledHW: "hw-stale", refused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hostUUID, name := uuid.NewString(), uuid.NewString()
+			staleTeam := f.teamA.ID
+			if tc.otherTenant {
+				staleTeam = f.teamB.ID
+			}
+			old := f.host(t, name+"-old", hostUUID, staleTeam)
+			current := f.host(t, name, hostUUID, f.teamA.ID)
+			f.reported(t, old, tc.staleSerial, tc.staleSeen)
+			f.reported(t, current, tc.currentSerial, 0)
+			if tc.stalePlatform != "" {
+				f.exec(t, `UPDATE hosts SET platform = ? WHERE id = ?`, tc.stalePlatform, old.ID)
+			}
+			f.exec(t, `DELETE FROM mdm_windows_enrollments`)
+			if tc.enrolledHW != "" {
+				f.seed(t, tc.enrolledHW, "dev-old", hostUUID, &staleTeam)
+			}
+
+			err := f.ds.OpenframeMDMWindowsPrepareEnrollment(t.Context(), current.ID, hostUUID, "hw-stale", "dev-new", f.teamA.ID)
+
+			require.Equal(t, hostUUID, f.hostUUID(t, current))
+			if tc.refused {
+				var conflict *fleet.ConflictError
+				require.ErrorAs(t, err, &conflict)
+				require.Equal(t, hostUUID, f.hostUUID(t, old))
+				return
+			}
+			require.NoError(t, err)
+			require.Empty(t, f.hostUUID(t, old), "the stale record stays, without the uuid")
+			f.enroll(t, "hw-stale", "dev-new", hostUUID, &f.teamA.ID)
+			require.Equal(t, hostUUID, f.enrollmentHostUUID(t, "dev-new"))
+		})
+	}
+}
+
+func TestOpenframeReleaseStaleHardwareUUIDOfEnrolledHost(t *testing.T) {
+	f := newOpenframeWindowsMDMFixture(t, CreateMySQLDS(t))
+	ctx := t.Context()
+	old := f.host(t, "link-old", "uuid-link", f.teamA.ID)
+	current := f.host(t, "link-current", "uuid-link", f.teamA.ID)
+	f.reported(t, old, "SN-1", 25*time.Hour)
+	f.reported(t, current, "SN-1", 0)
+	f.seed(t, "hw-link", "dev-link", "uuid-link", &f.teamA.ID)
+	f.seed(t, "hw-link-b", "dev-link-b", "", &f.teamB.ID)
+
+	require.NoError(t, f.ds.OpenframeReleaseStaleHardwareUUID(ctx, current.ID, "dev-unknown"))
+	require.NoError(t, f.ds.OpenframeReleaseStaleHardwareUUID(ctx, current.ID, "dev-link-b"))
+	require.Equal(t, "uuid-link", f.hostUUID(t, old), "only a host whose device is enrolled in its tenant takes the uuid")
+	require.Error(t, f.ds.OpenframeRefuseSharedHardwareUUID(ctx, current.ID, "uuid-link"))
+
+	require.NoError(t, f.ds.OpenframeReleaseStaleHardwareUUID(ctx, current.ID, "dev-link"))
+	require.Empty(t, f.hostUUID(t, old))
+	require.NoError(t, f.ds.OpenframeRefuseSharedHardwareUUID(ctx, current.ID, "uuid-link"))
+
+	updated, err := f.ds.OpenframeUpdateMDMWindowsEnrollmentHost(ctx, old.ID, "dev-link")
+	require.NoError(t, err)
+	require.False(t, updated)
+	require.Equal(t, "uuid-link", f.enrollmentHostUUID(t, "dev-link"), "a released host does not take the uuid off the enrollment")
+
+	f.seed(t, "hw-no-host", "dev-no-host", "", nil)
+	hostB := f.host(t, "link-b", "uuid-link-b", f.teamB.ID)
+	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.ID, hostB.UUID, "hw-no-host", "dev-no-host", f.teamB.ID),
+		"a released host of another tenant does not hold an enrollment without a host")
 }
 
 // A refused re-enrollment leaves the device's working enrollment as it is.
@@ -193,7 +293,7 @@ func TestOpenframeMDMWindowsRefusedReenrollmentKeepsEnrollment(t *testing.T) {
 	f.host(t, "keep-b", hostA.UUID, f.teamB.ID)
 
 	var conflict *fleet.ConflictError
-	require.ErrorAs(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.UUID, "hw-keep", "dev-keep", f.teamA.ID), &conflict)
+	require.ErrorAs(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.ID, hostA.UUID, "hw-keep", "dev-keep", f.teamA.ID), &conflict)
 	require.Equal(t, 1, f.count(t, `SELECT COUNT(*) FROM mdm_windows_enrollments WHERE mdm_hardware_id = 'hw-keep'`),
 		"the enrollment survives the refusal")
 	require.Equal(t, 1, f.count(t, `SELECT COUNT(*) FROM host_mdm_actions WHERE host_id = ?`, hostA.ID))
@@ -206,8 +306,8 @@ func TestOpenframeMDMWindowsConcurrentEnrollmentsKeepOne(t *testing.T) {
 	ctx := t.Context()
 	hostA := f.host(t, "race-a", "uuid-race-a", f.teamA.ID)
 	hostB := f.host(t, "race-b", "uuid-race-b", f.teamB.ID)
-	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.UUID, "hw-race-a", "dev-race", f.teamA.ID))
-	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.UUID, "hw-race-b", "dev-race", f.teamB.ID))
+	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.ID, hostA.UUID, "hw-race-a", "dev-race", f.teamA.ID))
+	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.ID, hostB.UUID, "hw-race-b", "dev-race", f.teamB.ID))
 
 	f.enroll(t, "hw-race-a", "dev-race", hostA.UUID, &f.teamA.ID)
 	err := f.ds.MDMWindowsInsertEnrolledDevice(ctx, &fleet.MDMWindowsEnrolledDevice{
@@ -233,11 +333,11 @@ func TestOpenframeMDMWindowsReenrollmentOfEnrollmentWithoutTenant(t *testing.T) 
 	f.enroll(t, "hw-unlinked", "dev-unlinked", "", nil)
 
 	var conflict *fleet.ConflictError
-	require.ErrorAs(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.UUID, "hw-legacy", "dev-b", f.teamB.ID), &conflict,
+	require.ErrorAs(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.ID, hostB.UUID, "hw-legacy", "dev-b", f.teamB.ID), &conflict,
 		"an enrollment without a tenant belongs to the tenant of its host, not to tenant B")
-	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.UUID, "hw-unlinked", "dev-a2", f.teamA.ID),
+	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.ID, hostA.UUID, "hw-unlinked", "dev-a2", f.teamA.ID),
 		"an enrollment without a tenant or a host is released")
-	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.UUID, "hw-legacy", "dev-legacy", f.teamA.ID),
+	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostA.ID, hostA.UUID, "hw-legacy", "dev-legacy", f.teamA.ID),
 		"the tenant of its host re-enrolls the device")
 	require.Zero(t, f.count(t, `SELECT COUNT(*) FROM mdm_windows_enrollments WHERE mdm_hardware_id IN ('hw-legacy', 'hw-unlinked')`))
 }
@@ -372,7 +472,7 @@ func TestOpenframeMDMWindowsEnrollConflict(t *testing.T) {
 	var conflict *fleet.ConflictError
 
 	prepare := func(hostUUID, deviceID string) error {
-		return f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostUUID, "hw-new", deviceID, f.teamB.ID)
+		return f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.ID, hostUUID, "hw-new", deviceID, f.teamB.ID)
 	}
 	require.NoError(t, prepare(hostB.UUID, "dev-new"))
 

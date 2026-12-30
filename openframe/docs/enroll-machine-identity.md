@@ -80,7 +80,10 @@ MDM identifies a device by its hardware UUID (Apple UDID, `mdm_windows_enrollmen
 
 - Windows (`LinkWindowsHostMDMEnrollment`, the EUA link in `EnrollOrbit`): the enrollment is not
   linked to a host whose hardware UUID another host of the same team shares
-  (`OpenframeRefuseSharedHardwareUUID`). Hosts of other teams never count.
+  (`OpenframeRefuseSharedHardwareUUID`). Hosts of other teams never count. A stale record of the same
+  machine (same serial, no report for 24 hours) gives its UUID up first, see
+  [mysql-multitenancy-feature.md](mysql-multitenancy-feature.md). A host left without a UUID this way
+  still moves to a new identifier by its `previous_orbit_node_key`.
 - Apple (`MDMResetEnrollment` finds the host by UDID across teams, as upstream): refused only when
   every host with that UDID is in one team. A UDID shared across teams is left to upstream.
 
@@ -119,7 +122,7 @@ Both log WARN `openframe: MDM enrollment refused, several hosts of one team shar
 - Machines cloned after the agent was installed share the osquery instance id, so they are not
   refused; machines cloned after openframe-client was installed share the machine id too. Both loop
   as upstream does and raise the alert.
-- Two machines sharing a hardware UUID within one team cannot use Fleet MDM.
+- Two machines sharing a hardware UUID within one team cannot use Fleet MDM while both report.
 
 ## Tests
 

@@ -18,6 +18,12 @@ func TestLinkWindowsHostMDMEnrollmentOpenframeSharedUUID(t *testing.T) {
 		ds.OpenframeRefuseSharedHardwareUUIDFunc = func(ctx context.Context, hostID uint, hardwareUUID string) error {
 			return refuse
 		}
+		ds.OpenframeReleaseStaleHardwareUUIDFunc = func(ctx context.Context, hostID uint, mdmDeviceID string) error {
+			require.False(t, ds.OpenframeRefuseSharedHardwareUUIDFuncInvoked, "stale records release the uuid before the check")
+			require.Equal(t, uint(7), hostID)
+			require.Equal(t, "device-1", mdmDeviceID)
+			return nil
+		}
 		ds.UpdateMDMWindowsEnrollmentsHostUUIDFunc = func(ctx context.Context, hostUUID string, mdmDeviceID string) (bool, error) {
 			return false, nil
 		}
@@ -50,6 +56,7 @@ func TestLinkWindowsHostMDMEnrollmentOpenframeSharedUUID(t *testing.T) {
 		_, err := LinkWindowsHostMDMEnrollment(context.Background(), logger, ds, 7, "uuid-1", "device-1")
 
 		require.NoError(t, err)
+		require.False(t, ds.OpenframeReleaseStaleHardwareUUIDFuncInvoked)
 		require.False(t, ds.OpenframeRefuseSharedHardwareUUIDFuncInvoked)
 	})
 }

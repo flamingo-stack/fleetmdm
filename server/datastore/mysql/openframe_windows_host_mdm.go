@@ -55,14 +55,16 @@ func (ds *Datastore) OpenframeRecordWindowsMDMEnrollError(ctx context.Context, h
 	if !openframeSharedMode(ctx) {
 		return nil
 	}
+	enrollError = fleet.OpenframeWindowsMDMEnrollError(enrollError)
+	keepRefusal := fleet.OpenframeWindowsMDMRefusedByServer(enrollError)
 	_, err := ds.writer(ctx).ExecContext(ctx, `
 		INSERT INTO openframe_host_mdm (host_id, team_id, enroll_error, enroll_error_at)
 		SELECT id, team_id, ?, CURRENT_TIMESTAMP(6) FROM hosts WHERE id = ? AND platform = 'windows'
 		ON DUPLICATE KEY UPDATE
 			team_id = VALUES(team_id),
-			enroll_error_at = IF(enroll_error = VALUES(enroll_error), enroll_error_at, VALUES(enroll_error_at)),
-			enroll_error = VALUES(enroll_error)`,
-		fleet.OpenframeWindowsMDMEnrollError(enrollError), hostID)
+			enroll_error_at = IF(enroll_error = VALUES(enroll_error) OR (? AND enroll_error LIKE ?), enroll_error_at, VALUES(enroll_error_at)),
+			enroll_error = IF(? AND enroll_error LIKE ?, enroll_error, VALUES(enroll_error))`,
+		enrollError, hostID, keepRefusal, fleet.OpenframeWindowsMDMRefusalPrefix+"%", keepRefusal, fleet.OpenframeWindowsMDMRefusalPrefix+"%")
 	return ctxerr.Wrap(ctx, err, "record the host's Windows MDM enrollment error")
 }
 

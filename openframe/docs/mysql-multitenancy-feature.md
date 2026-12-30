@@ -256,8 +256,14 @@ come from the device and are not unique across tenants: an agent reports its own
 the device chooses its device id. Upstream sends commands, keeps profile statuses and resets an
 enrollment by those keys, so in shared mode each of these paths is held to the tenant:
 
-- enrollment is readied in one transaction (`OpenframeMDMWindowsPrepareEnrollment`). It is first
-  refused, with nothing changed, when another host of any tenant has the device's hardware uuid,
+- enrollment is readied in one transaction (`OpenframeMDMWindowsPrepareEnrollment`). First the hardware
+  uuid is taken back from stale records of the same machine, in any tenant
+  (`openframeReleaseStaleHardwareUUID`): Windows hosts with the same uuid and the same real serial that
+  have not reported for 24 hours get an empty uuid. The host itself, its history and its recovery key
+  stay, and a machine that reports again gets the uuid back with its next details. A host whose tenant
+  has an enrollment with the uuid keeps it, unless that enrollment is the enrolling device's own. An
+  enrolled device's link to its host does the same (`OpenframeReleaseStaleHardwareUUID`);
+- the enrollment is then refused, with nothing changed (the uuids included), when another host of any tenant has the device's hardware uuid,
   another tenant's enrollment still held by its host has it, or the device id is another host's uuid
   or another device's. Then the enrollment the device's hardware id names is removed when it is the
   enrolling tenant's or released, and refused when another tenant's host still holds it. An
@@ -296,7 +302,7 @@ enrollment by those keys, so in shared mode each of these paths is held to the t
 - the WSTEP pair check and a tenant's Windows profile cleanup read the enrollment's `team_id` and skip
   uuids another tenant shares.
 
-A hardware uuid that hosts of two tenants share is fail-closed: neither tenant's device with it gets
+A hardware uuid that hosts of two tenants share, both reporting, is fail-closed: neither tenant's device with it gets
 profiles from the cron, and the tenant that enrolls second is refused. Left as upstream, read-only,
 and needing such a shared uuid: the host list's `connected_to_fleet` filter and labels
 (`hostMDMSelect`, `labels.go`), the profile summary counts, the orbit config's ESP flags
