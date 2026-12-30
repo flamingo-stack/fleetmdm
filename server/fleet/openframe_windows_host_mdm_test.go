@@ -20,3 +20,13 @@ func TestOpenframeWindowsMDMEnrollError(t *testing.T) {
 	req.SetOrbitNodeKey("node-key")
 	require.Equal(t, "node-key", req.OrbitHostNodeKey())
 }
+
+func TestOpenframeWindowsMDMRefusedByServer(t *testing.T) {
+	for sent, refused := range map[string]bool{
+		"RegisterDeviceWithManagement failed: (0x80180008)": true,
+		"RegisterDeviceWithManagement failed: (0x80070525)": false,
+		"": false,
+	} {
+		require.Equal(t, refused, OpenframeWindowsMDMRefusedByServer(sent), sent)
+	}
+}

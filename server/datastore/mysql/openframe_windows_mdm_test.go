@@ -271,6 +271,16 @@ func TestOpenframeReleaseStaleHardwareUUIDOfEnrolledHost(t *testing.T) {
 	require.NoError(t, f.ds.OpenframeReleaseStaleHardwareUUID(ctx, current.ID, "dev-link"))
 	require.Empty(t, f.hostUUID(t, old))
 	require.NoError(t, f.ds.OpenframeRefuseSharedHardwareUUID(ctx, current.ID, "uuid-link"))
+
+	updated, err := f.ds.OpenframeUpdateMDMWindowsEnrollmentHost(ctx, old.ID, "dev-link")
+	require.NoError(t, err)
+	require.False(t, updated)
+	require.Equal(t, "uuid-link", f.enrollmentHostUUID(t, "dev-link"), "a released host does not take the uuid off the enrollment")
+
+	f.seed(t, "hw-no-host", "dev-no-host", "", nil)
+	hostB := f.host(t, "link-b", "uuid-link-b", f.teamB.ID)
+	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostB.ID, hostB.UUID, "hw-no-host", "dev-no-host", f.teamB.ID),
+		"a released host of another tenant does not hold an enrollment without a host")
 }
 
 // A refused re-enrollment leaves the device's working enrollment as it is.

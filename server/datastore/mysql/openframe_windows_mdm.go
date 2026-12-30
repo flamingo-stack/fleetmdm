@@ -37,9 +37,9 @@ func (ds *Datastore) OpenframeMDMWindowsEnrollmentTeamID(ctx context.Context, en
 // openframeWindowsUUIDHeldByOtherTenant is true when a host of a tenant other than the third argument
 // holds the enrollment's host uuid (first argument) for the enrollment's tenant (second argument, NULL
 // for an enrollment from before tenants were recorded, which any tenant's host with the uuid holds). An
-// enrollment no host of its tenant holds any more (the host was deleted) is released.
+// enrollment no host of its tenant holds any more (the host was deleted) is released, and so is one without a host.
 const openframeWindowsUUIDHeldByOtherTenant = `EXISTS (SELECT 1 FROM hosts oh
-	WHERE oh.uuid = ? AND oh.team_id <=> COALESCE(?, oh.team_id) AND NOT (oh.team_id <=> ?))`
+	WHERE oh.uuid = ? AND oh.uuid <> '' AND oh.team_id <=> COALESCE(?, oh.team_id) AND NOT (oh.team_id <=> ?))`
 
 // openframeStaleWindowsHostAfter is how long a host has not reported before its hardware uuid can be released.
 const openframeStaleWindowsHostAfter = 24 * time.Hour
@@ -249,12 +249,13 @@ func (ds *Datastore) OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, h
 
 // OpenframeUpdateMDMWindowsEnrollmentHost is UpdateMDMWindowsEnrollmentsHostUUID for shared mode: the
 // device id comes from the device, so the enrollment is linked to the host only when both belong to the
-// same tenant. The host is named by id, which, unlike its uuid, no host of another tenant shares.
+// same tenant. The host is named by id, which, unlike its uuid, no host of another tenant shares. A host whose uuid
+// was released is linked once its details have given it back.
 func (ds *Datastore) OpenframeUpdateMDMWindowsEnrollmentHost(ctx context.Context, hostID uint, mdmDeviceID string) (bool, error) {
 	const stmt = `UPDATE mdm_windows_enrollments e
 		JOIN hosts h ON h.id = ?
 		SET e.host_uuid = h.uuid
-		WHERE e.mdm_device_id = ? AND e.host_uuid <> h.uuid AND e.team_id = h.team_id`
+		WHERE e.mdm_device_id = ? AND e.host_uuid <> h.uuid AND h.uuid <> '' AND e.team_id = h.team_id`
 	res, err := ds.writer(ctx).ExecContext(ctx, stmt, hostID, mdmDeviceID)
 	if err != nil {
 		return false, ctxerr.Wrap(ctx, err, "setting host_uuid for windows enrollment of the host's tenant")
