@@ -12,8 +12,10 @@ that way. The fork makes a failed call wait too, in every mode, not only with `-
   that also limits successful calls (`windowsMDMEnrollmentCommandFrequency`).
 - Up to a third of each wait is taken off at random, so PCs that failed together do not retry together. At the limit a
   PC waits 40 to 60 minutes.
-- Any error counts, also one that is not the server's, such as `0x80070525`, which upstream issues tie to nobody being
-  signed in. A 429 is one more failure: Windows makes the request, so orbit sees the status but no `Retry-After`.
+- Any error counts, also one that is not the server's. A 429 is one more failure: Windows makes the request, so orbit
+  sees the status but no `Retry-After`.
+- No active user session is not a failure: orbit makes no enroll call then
+  ([agent-windows-mdm-session.md](agent-windows-mdm-session.md)).
 - A success starts the waits over, and so does a restart of orbit, which keeps the count in memory.
 - Enroll has its own count. Unenroll and migrate make the same call and share one.
 - A Windows Server is not a failure: it is never tried again.

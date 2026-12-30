@@ -48,6 +48,11 @@ func RunWindowsMDMEnrollment(args WindowsMDMEnrollmentArgs) error {
 		// do not enroll, it is a server
 		return errIsWindowsServer
 	}
+	// >>> OPENFRAME(agent-windows-mdm-session): Windows would refuse, but only after a request to the server — openframe/docs/agent-windows-mdm-session.md
+	if err := openframeRequireActiveSession(openframeSessionActive()); err != nil {
+		return err
+	}
+	// <<< OPENFRAME(agent-windows-mdm-session)
 	return enrollHostToMDM(args)
 }
 

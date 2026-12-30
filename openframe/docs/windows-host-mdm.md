@@ -37,7 +37,8 @@ nothing, and the migration leaves the table empty.
 
 ## Enrollment error
 
-fleetd that fails to enroll the PC in Windows MDM (not a Windows Server) sends the error to
+fleetd that fails to enroll the PC in Windows MDM (not a Windows Server, nor a PC that
+[waits for a user session](agent-windows-mdm-session.md)) sends the error to
 `POST /api/fleet/orbit/windows_mdm_enroll_error` with `{"enroll_error": "..."}`, authenticated by its orbit node key.
 fleetd sends the same error again at most once an hour, another error at once. It sends only with a failed attempt, and
 failed attempts are up to an hour apart ([agent-windows-mdm-retry.md](agent-windows-mdm-retry.md)). The server keeps the
