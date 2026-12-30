@@ -82,11 +82,13 @@ role-authz grouping upstream; here it is a hard boundary regardless of token rol
   Fleet where every tenant operates as the same Admin user.
 - **host-assignments** (`policy_hosts`/`query_hosts`) — parent verified in team + foreign host ids
   dropped (pre-existing `OPENFRAME(host-assignments)` feature, extended here).
-- **disk encryption** (`openframe_host_disk_encryption`): only the pinned team's Windows hosts can be required or
+- **disk encryption** (`openframe_host_disk_encryption`): only the pinned team's Windows and Mac hosts can be required or
   released, a call without a tenant is refused in shared mode, and the requirement counts only in the tenant it was set
   in (`OpenframeSetHostsDiskEncryption`, `OpenframeReplaceHostsDiskEncryption`, `OpenframeHostDiskEncryption`). The
   replacement lifts only rows of the pinned team, and its generation is kept per team. `GetHostArchivedDiskEncryptionKey` does not
   fall back to the hardware serial in OpenFrame mode or for a pinned request ([windows-disk-encryption.md](windows-disk-encryption.md)).
+  The FileVault profile reaches only the Macs required in their own team, and a host's key is deleted when it changes team
+  ([macos-disk-encryption.md](macos-disk-encryption.md)).
 - **teams** — `TeamLite`/`ListTeams` read fence.
 - **app_config** cache (`cached_mysql.go`) — cache key includes the pinned team so one tenant's
   config is never served to another; unpinned keeps the constant key.
@@ -446,6 +448,8 @@ Flag-parsing / mode-precedence unit tests in `server/fleet/openframe_test.go`. M
 - **Windows MDM challenge state** — upstream stores the SyncML message of a device that has not yet
   authenticated (`saveResponse` in the Challenge state) and resets its nonce; results keyed by a
   command uuid it cannot guess.
+- **A tenant can stop another's Mac profiles** — a host with the device's hardware uuid in another tenant makes the
+  profile schedule skip the device until that host is deleted ([macos-enrollment.md](macos-enrollment.md)).
 - **A tenant can block another's Mac lock** — as with the Windows wipe below: a host with the Mac's
   hardware uuid in another tenant makes the lock refused until that host is deleted
   ([macos-lock.md](macos-lock.md)).
@@ -471,7 +475,8 @@ Flag-parsing / mode-precedence unit tests in `server/fleet/openframe_test.go`. M
   Android signup callback and Pub/Sub push URLs and the APNs CSR all take the server URL or org
   name from the instance row; set them with `FLEET_OPENFRAME_INSTANCE_SERVER_URL` and
   `FLEET_OPENFRAME_INSTANCE_ORG_NAME` (see "Helm / config wiring"). A non-empty
-  `mdm.apple_server_url` on the instance row still takes precedence for Apple MDM. Windows MDM URLs
+  `mdm.apple_server_url` on the instance row still takes precedence for Apple MDM. Windows MDM URLs, and
+  those of Apple devices enrolled through a tenant's link ([macos-enrollment.md](macos-enrollment.md)),
   come from each tenant's `mdm.windows_server_url` instead (see "Helm / config wiring").
 - **Any tenant can obtain a device identity for the shared SCEP CA** — the SCEP challenge is
   instance-wide and is embedded in every tenant's OTA profile, and nanomdm accepts an Authenticate

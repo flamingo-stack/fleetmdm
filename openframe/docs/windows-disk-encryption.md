@@ -3,8 +3,9 @@
 Upstream requires disk encryption per team and only on Premium. In the fork a team is a tenant, and a tenant
 requires encryption for some of its customers only, so each Windows host has its own requirement.
 
-Only in OpenFrame mode (`FLEET_OPENFRAME_MODE`) or shared mode; otherwise everything below is upstream's. macOS
-and Linux keep the team's setting, except the archived keys (below).
+Only in OpenFrame mode (`FLEET_OPENFRAME_MODE`) or shared mode; otherwise everything below is upstream's. Macs share the
+requirement and its table, and differ in the rest: [macos-disk-encryption.md](macos-disk-encryption.md). Linux keeps the
+team's setting, except the archived keys (below).
 
 ## Requirement
 
@@ -12,7 +13,7 @@ and Linux keep the team's setting, except the archived keys (below).
   `DELETE` on the same path with the same body lifts that. Both answer `{"hosts": <n>}`, the number of hosts they
   applied to, and can be repeated. Permission is the one for upstream's `POST /disk_encryption`, on the pinned team.
 - `PUT` on the same path with `{"host_ids": [1, 2], "generation": 7, "max_lift": 10}` makes the list the full set of
-  the tenant's Windows hosts required to encrypt: it requires the ones that are not yet and lifts every other host the
+  the tenant's hosts required to encrypt, Windows and Mac together: it requires the ones that are not yet and lifts every other host the
   tenant required, in one transaction. Hosts that stay required keep their row as it is. It answers
   `{"hosts": <n>, "added": <n>, "lifted": <n>}`: the hosts required after the call, how many of them were not before,
   and how many were lifted. Without a pin it covers every host, of any team. The body may be up to 2 MiB.
@@ -26,7 +27,7 @@ and Linux keep the team's setting, except the archived keys (below).
   - `max_lift`, when set, refuses (422) a call that would lift more hosts than that and changes nothing, the generation
     included. Adding hosts is not limited.
   - `POST` and `DELETE` don't read or move the generation: a caller of `PUT` uses `PUT` only.
-- Hosts of another tenant, hosts that don't exist and hosts that don't run Windows are dropped. In shared mode a
+- Hosts of another tenant, hosts that don't exist and hosts that run neither Windows nor macOS are dropped. In shared mode a
   call without a tenant is refused.
 - `openframe_host_disk_encryption` (`migrations/openframe/20261201000001_AddHostDiskEncryptionTable.go`) keeps a row
   per host that was ever required, with the tenant it was required in. Lifting keeps the row with `required = 0`.

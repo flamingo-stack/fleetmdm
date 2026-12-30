@@ -1256,10 +1256,10 @@ type Datastore interface {
 	// <<< OPENFRAME(windows-wipe)
 
 	// >>> OPENFRAME(windows-disk-encryption): BitLocker required per host — openframe/docs/windows-disk-encryption.md
-	// OpenframeSetHostsDiskEncryption requires the Windows hosts to encrypt, or lifts that, and returns how many hosts it
+	// OpenframeSetHostsDiskEncryption requires the Windows and Mac hosts to encrypt, or lifts that, and returns how many hosts it
 	// applied to.
 	OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error)
-	// OpenframeReplaceHostsDiskEncryption makes hostIDs the full set of the tenant's Windows hosts required to encrypt
+	// OpenframeReplaceHostsDiskEncryption makes hostIDs the full set of the tenant's hosts required to encrypt
 	// and lifts every other host the tenant required.
 	OpenframeReplaceHostsDiskEncryption(ctx context.Context, hostIDs []uint, generation int64, maxLift *uint) (OpenframeDiskEncryptionReplaced, error)
 	// OpenframeHostDiskEncryption returns what OpenFrame asked of the host in its tenant.
@@ -1321,6 +1321,25 @@ type Datastore interface {
 	// has not answered, and returns the hosts that had them.
 	OpenframeCancelLostMacOSCommands(ctx context.Context, hostUUID string) ([]OpenframeMacOSLostCommands, error)
 	// <<< OPENFRAME(macos-wipe)
+
+	// >>> OPENFRAME(macos-disk-encryption): FileVault required per host — openframe/docs/macos-disk-encryption.md
+	// OpenframeTeamsRequiringFileVault returns the teams that have a Mac required to encrypt, nil for the hosts without
+	// one.
+	OpenframeTeamsRequiringFileVault(ctx context.Context) ([]*uint, error)
+	// OpenframeRecordFileVaultResults records, for every Mac ever required to encrypt, whether Fleet has a key that opens
+	// its disk, or why not.
+	OpenframeRecordFileVaultResults(ctx context.Context) error
+	// <<< OPENFRAME(macos-disk-encryption)
+
+	// >>> OPENFRAME(macos-enrollment): Mac enrollment per tenant — openframe/docs/macos-enrollment.md
+	// OpenframeRecordMacOSHostMDM copies the MDM enrollment of the Mac to the table OpenFrame reads.
+	OpenframeRecordMacOSHostMDM(ctx context.Context, hostID uint) error
+	// OpenframeRecordMacOSMDMCheckIn records an MDM check-in of the Mac in the tenant it enrolled into, at most once
+	// every 15 minutes.
+	OpenframeRecordMacOSMDMCheckIn(ctx context.Context, hostUUID string) error
+	// OpenframeAppleEnrollmentTeams returns the tenant each Apple device enrolled into, by its hardware UUID.
+	OpenframeAppleEnrollmentTeams(ctx context.Context, hostUUIDs []string) (map[string]uint, error)
+	// <<< OPENFRAME(macos-enrollment)
 
 	// >>> OPENFRAME(enroll-machine-identity)
 	// OpenframeRefuseSharedHardwareUUID refuses the MDM enrollment of a host whose hardware UUID another host of its team

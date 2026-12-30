@@ -1926,6 +1926,17 @@ func newAppleMDMProfileManagerSchedule(
 		schedule.WithJob("manage_apple_declarations", func(ctx context.Context) error {
 			return service.ReconcileAppleDeclarationsBatched(ctx, ds, commander, logger)
 		}),
+		// >>> OPENFRAME(macos-disk-encryption): what FileVault did on the Macs required to encrypt — openframe/docs/macos-disk-encryption.md
+		schedule.WithJob("openframe_filevault_results", func(ctx context.Context) error {
+			if !fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) {
+				return nil
+			}
+			if err := verifyDiskEncryptionKeys(ctx, logger, ds); err != nil {
+				return err
+			}
+			return ds.OpenframeRecordFileVaultResults(ctx)
+		}),
+		// <<< OPENFRAME(macos-disk-encryption)
 	)
 
 	return s, nil

@@ -50,8 +50,14 @@ func (ds *Datastore) listAppleMDMHostsForReconcileBatchTransaction(
 		LIMIT ?
 	`
 
+	// >>> OPENFRAME(macos-enrollment): in shared mode only hosts whose device is their tenant's alone — openframe/docs/macos-enrollment.md
+	query, err := openframeAppleReconcileHostsStmt(ctx, stmt)
+	if err != nil {
+		return nil, err
+	}
 	var hosts []*fleet.AppleHostReconcileInfo
-	if err := sqlx.SelectContext(ctx, tx, &hosts, stmt, afterHostUUID, batchSize); err != nil {
+	if err := sqlx.SelectContext(ctx, tx, &hosts, query, afterHostUUID, batchSize); err != nil {
+		// <<< OPENFRAME(macos-enrollment)
 		return nil, ctxerr.Wrap(ctx, err, "list apple mdm hosts for reconcile batch")
 	}
 	return hosts, nil
@@ -86,8 +92,14 @@ func (ds *Datastore) GetAppleMDMHostForReconcile(
 		LIMIT 1
 	`
 
+	// >>> OPENFRAME(macos-enrollment): in shared mode only a host whose device is its tenant's alone — openframe/docs/macos-enrollment.md
+	query, err := openframeAppleReconcileHostsStmt(ctx, stmt)
+	if err != nil {
+		return nil, err
+	}
 	var host fleet.AppleHostReconcileInfo
-	if err := sqlx.GetContext(ctx, ds.reader(ctx), &host, stmt, hostUUID); err != nil {
+	if err := sqlx.GetContext(ctx, ds.reader(ctx), &host, query, hostUUID); err != nil {
+		// <<< OPENFRAME(macos-enrollment)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -298,6 +310,10 @@ func (ds *Datastore) listAppleProfilesForReconcileTransaction(ctx context.Contex
 		}
 		p.IncludeMode = ia.mode
 	}
+
+	// >>> OPENFRAME(macos-disk-encryption): FileVault only for the hosts required to encrypt — openframe/docs/macos-disk-encryption.md
+	openframeLimitFileVaultToRequiredHosts(ctx, out)
+	// <<< OPENFRAME(macos-disk-encryption)
 
 	return out, nil
 }

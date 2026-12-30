@@ -25,7 +25,7 @@ func openframeWindowsDiskEncryptionEnabled(ctx context.Context) bool {
 	return fleet.OpenframeWindowsDiskEncryptionEnabled(ctx) || openframeSharedMode(ctx)
 }
 
-// OpenframeSetHostsDiskEncryption requires the Windows hosts among hostIDs to encrypt, or lifts that, and returns how
+// OpenframeSetHostsDiskEncryption requires the Windows and Mac hosts among hostIDs to encrypt, or lifts that, and returns how
 // many hosts it applied to. Hosts of another tenant and of other platforms are dropped. Lifting keeps the row of a host
 // that has one and adds none. A call that failed midway can be repeated.
 func (ds *Datastore) OpenframeSetHostsDiskEncryption(ctx context.Context, hostIDs []uint, required bool) (uint, error) {
@@ -33,7 +33,7 @@ func (ds *Datastore) OpenframeSetHostsDiskEncryption(ctx context.Context, hostID
 	if openframeSharedMode(ctx) && !pinned {
 		return 0, ctxerr.New(ctx, "disk encryption requirement without a tenant in shared mode")
 	}
-	selectHosts := `SELECT id, team_id FROM hosts WHERE id IN (?) AND platform = 'windows'`
+	selectHosts := `SELECT id, team_id FROM hosts WHERE id IN (?) AND platform IN ('windows', 'darwin')`
 	if pinned {
 		selectHosts += ` AND team_id = ?`
 	}
@@ -48,11 +48,11 @@ func (ds *Datastore) OpenframeSetHostsDiskEncryption(ctx context.Context, hostID
 		}
 		stmt, args, err := sqlx.In(selectHosts, args...)
 		if err != nil {
-			return 0, ctxerr.Wrap(ctx, err, "build the Windows hosts query")
+			return 0, ctxerr.Wrap(ctx, err, "build the hosts query")
 		}
 		var hosts []openframeDiskEncryptionHost
 		if err := sqlx.SelectContext(ctx, ds.writer(ctx), &hosts, stmt, args...); err != nil {
-			return 0, ctxerr.Wrap(ctx, err, "select the Windows hosts")
+			return 0, ctxerr.Wrap(ctx, err, "select the hosts")
 		}
 		if len(hosts) == 0 {
 			continue
@@ -123,7 +123,7 @@ func openframeLiftDiskEncryption(ctx context.Context, q sqlx.ExecerContext, host
 	return nil
 }
 
-// OpenframeReplaceHostsDiskEncryption makes hostIDs the full set of the tenant's Windows hosts required to encrypt: it
+// OpenframeReplaceHostsDiskEncryption makes hostIDs the full set of the tenant's hosts required to encrypt: it
 // requires the ones that are not yet and lifts every other host the tenant required, and leaves the rows of hosts that
 // stay as they are. Hosts of another tenant and of other platforms are dropped. A generation older than the last one
 // accepted is refused, and the last positive one again changes nothing. With maxLift, a call that would lift more hosts
@@ -150,7 +150,7 @@ func (ds *Datastore) OpenframeReplaceHostsDiskEncryption(ctx context.Context, ho
 			replaced = fleet.OpenframeDiskEncryptionReplaced{Hosts: uint(len(previous))}
 			return nil
 		}
-		hosts, err := openframeWindowsHostsOfTenant(ctx, tx, hostIDs, teamID, pinned)
+		hosts, err := openframeEncryptableHostsOfTenant(ctx, tx, hostIDs, teamID, pinned)
 		if err != nil {
 			return err
 		}
@@ -228,11 +228,11 @@ func lockOpenframeRequiredHosts(ctx context.Context, tx sqlx.ExtContext, teamID 
 	return required, nil
 }
 
-// openframeWindowsHostsOfTenant returns the Windows hosts among hostIDs that belong to the tenant, sorted by id.
-func openframeWindowsHostsOfTenant(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint, teamID uint, pinned bool) ([]openframeDiskEncryptionHost, error) {
-	selectHosts := `SELECT id, team_id FROM hosts WHERE id IN (?) AND platform = 'windows' ORDER BY id`
+// openframeEncryptableHostsOfTenant returns the Windows and Mac hosts among hostIDs that belong to the tenant, sorted by id.
+func openframeEncryptableHostsOfTenant(ctx context.Context, tx sqlx.ExtContext, hostIDs []uint, teamID uint, pinned bool) ([]openframeDiskEncryptionHost, error) {
+	selectHosts := `SELECT id, team_id FROM hosts WHERE id IN (?) AND platform IN ('windows', 'darwin') ORDER BY id`
 	if pinned {
-		selectHosts = `SELECT id, team_id FROM hosts WHERE id IN (?) AND platform = 'windows' AND team_id = ? ORDER BY id`
+		selectHosts = `SELECT id, team_id FROM hosts WHERE id IN (?) AND platform IN ('windows', 'darwin') AND team_id = ? ORDER BY id`
 	}
 	var hosts []openframeDiskEncryptionHost
 	for batch := range slices.Chunk(slices.Compact(slices.Sorted(slices.Values(hostIDs))), openframeDiskEncryptionBatchSize) {
@@ -242,11 +242,11 @@ func openframeWindowsHostsOfTenant(ctx context.Context, tx sqlx.ExtContext, host
 		}
 		stmt, args, err := sqlx.In(selectHosts, args...)
 		if err != nil {
-			return nil, ctxerr.Wrap(ctx, err, "build the Windows hosts query")
+			return nil, ctxerr.Wrap(ctx, err, "build the hosts query")
 		}
 		var found []openframeDiskEncryptionHost
 		if err := sqlx.SelectContext(ctx, tx, &found, stmt, args...); err != nil {
-			return nil, ctxerr.Wrap(ctx, err, "select the Windows hosts")
+			return nil, ctxerr.Wrap(ctx, err, "select the hosts")
 		}
 		hosts = append(hosts, found...)
 	}

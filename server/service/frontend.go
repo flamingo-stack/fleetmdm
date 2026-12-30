@@ -188,7 +188,14 @@ func ServeEndUserEnrollOTA(
 			})
 		}
 
-		if err := renderEnrollPage(w, appCfg, urlPrefix, enrollSecret, "", nonce, idpUUID); err != nil {
+		// >>> OPENFRAME(macos-enrollment): the page's links on the tenant's address — openframe/docs/macos-enrollment.md
+		pagePrefix, err := openframeEnrollPagePrefix(ctx, ds, enrollSecret, urlPrefix)
+		if err != nil {
+			herr(ctx, w, "read the tenant's MDM address err: "+err.Error())
+			return
+		}
+		if err := renderEnrollPage(w, appCfg, pagePrefix, enrollSecret, "", nonce, idpUUID); err != nil {
+			// <<< OPENFRAME(macos-enrollment)
 			herr(ctx, w, err.Error())
 			return
 		}

@@ -3676,6 +3676,7 @@ func GetDetailQueries(
 	// >>> OPENFRAME(windows-host-mdm): host MDM facts only where Windows MDM is on — openframe/docs/windows-host-mdm.md
 	openframeWithHostWindowsMDM(generatedMap, appConfig)
 	// <<< OPENFRAME(windows-host-mdm)
+	openframeWithMacOSHostMDM(generatedMap, appConfig) // OPENFRAME(macos-enrollment): MDM facts of Macs — openframe/docs/macos-enrollment.md
 
 	if integrations.ConditionalAccessMicrosoft {
 		generatedMap["conditional_access_microsoft_device_id"] = macOSEntraIDDetails

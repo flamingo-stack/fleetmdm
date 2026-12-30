@@ -908,6 +908,16 @@ type OpenframeCheckMacOSWipeDeliveryFunc func(ctx context.Context, hostUUID stri
 
 type OpenframeCancelLostMacOSCommandsFunc func(ctx context.Context, hostUUID string) ([]fleet.OpenframeMacOSLostCommands, error)
 
+type OpenframeTeamsRequiringFileVaultFunc func(ctx context.Context) ([]*uint, error)
+
+type OpenframeRecordFileVaultResultsFunc func(ctx context.Context) error
+
+type OpenframeRecordMacOSHostMDMFunc func(ctx context.Context, hostID uint) error
+
+type OpenframeRecordMacOSMDMCheckInFunc func(ctx context.Context, hostUUID string) error
+
+type OpenframeAppleEnrollmentTeamsFunc func(ctx context.Context, hostUUIDs []string) (map[string]uint, error)
+
 type OpenframeRefuseSharedHardwareUUIDFunc func(ctx context.Context, hostID uint, hardwareUUID string) error
 
 type UpdateHostFunc func(ctx context.Context, host *fleet.Host) error
@@ -3528,6 +3538,21 @@ type DataStore struct {
 
 	OpenframeCancelLostMacOSCommandsFunc        OpenframeCancelLostMacOSCommandsFunc
 	OpenframeCancelLostMacOSCommandsFuncInvoked bool
+
+	OpenframeTeamsRequiringFileVaultFunc        OpenframeTeamsRequiringFileVaultFunc
+	OpenframeTeamsRequiringFileVaultFuncInvoked bool
+
+	OpenframeRecordFileVaultResultsFunc        OpenframeRecordFileVaultResultsFunc
+	OpenframeRecordFileVaultResultsFuncInvoked bool
+
+	OpenframeRecordMacOSHostMDMFunc        OpenframeRecordMacOSHostMDMFunc
+	OpenframeRecordMacOSHostMDMFuncInvoked bool
+
+	OpenframeRecordMacOSMDMCheckInFunc        OpenframeRecordMacOSMDMCheckInFunc
+	OpenframeRecordMacOSMDMCheckInFuncInvoked bool
+
+	OpenframeAppleEnrollmentTeamsFunc        OpenframeAppleEnrollmentTeamsFunc
+	OpenframeAppleEnrollmentTeamsFuncInvoked bool
 
 	OpenframeRefuseSharedHardwareUUIDFunc        OpenframeRefuseSharedHardwareUUIDFunc
 	OpenframeRefuseSharedHardwareUUIDFuncInvoked bool
@@ -8565,6 +8590,41 @@ func (s *DataStore) OpenframeCancelLostMacOSCommands(ctx context.Context, hostUU
 	s.OpenframeCancelLostMacOSCommandsFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeCancelLostMacOSCommandsFunc(ctx, hostUUID)
+}
+
+func (s *DataStore) OpenframeTeamsRequiringFileVault(ctx context.Context) ([]*uint, error) {
+	s.mu.Lock()
+	s.OpenframeTeamsRequiringFileVaultFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeTeamsRequiringFileVaultFunc(ctx)
+}
+
+func (s *DataStore) OpenframeRecordFileVaultResults(ctx context.Context) error {
+	s.mu.Lock()
+	s.OpenframeRecordFileVaultResultsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeRecordFileVaultResultsFunc(ctx)
+}
+
+func (s *DataStore) OpenframeRecordMacOSHostMDM(ctx context.Context, hostID uint) error {
+	s.mu.Lock()
+	s.OpenframeRecordMacOSHostMDMFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeRecordMacOSHostMDMFunc(ctx, hostID)
+}
+
+func (s *DataStore) OpenframeRecordMacOSMDMCheckIn(ctx context.Context, hostUUID string) error {
+	s.mu.Lock()
+	s.OpenframeRecordMacOSMDMCheckInFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeRecordMacOSMDMCheckInFunc(ctx, hostUUID)
+}
+
+func (s *DataStore) OpenframeAppleEnrollmentTeams(ctx context.Context, hostUUIDs []string) (map[string]uint, error) {
+	s.mu.Lock()
+	s.OpenframeAppleEnrollmentTeamsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeAppleEnrollmentTeamsFunc(ctx, hostUUIDs)
 }
 
 func (s *DataStore) OpenframeRefuseSharedHardwareUUID(ctx context.Context, hostID uint, hardwareUUID string) error {
