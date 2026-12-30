@@ -5,6 +5,7 @@ package fleet
 import (
 	"context"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -27,6 +28,17 @@ type OpenframeHostBitLocker struct {
 
 // OpenframeWindowsMDMEnrollErrorMaxLength is the most characters of an enrollment error kept.
 const OpenframeWindowsMDMEnrollErrorMaxLength = 255
+
+// OpenframeWindowsMDMRefusalPrefix starts an enrollment error Fleet records itself when it refuses the enrollment.
+const OpenframeWindowsMDMRefusalPrefix = "Fleet refused the enrollment: "
+
+// openframeWindowsMDMServerFaultCode is all Windows says of an enrollment the MDM server answered with a SOAP fault.
+const openframeWindowsMDMServerFaultCode = "0x80180008"
+
+// OpenframeWindowsMDMRefusedByServer reports whether the error fleetd sent only says that the MDM server refused.
+func OpenframeWindowsMDMRefusedByServer(sent string) bool {
+	return strings.Contains(sent, openframeWindowsMDMServerFaultCode)
+}
 
 // OpenframeWindowsMDMEnrollError returns the error fleetd sent cut to OpenframeWindowsMDMEnrollErrorMaxLength characters.
 func OpenframeWindowsMDMEnrollError(sent string) string {

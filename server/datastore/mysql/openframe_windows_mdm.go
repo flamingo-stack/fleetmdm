@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/fleetdm/fleet/v4/server/contexts/ctxerr"
 	"github.com/fleetdm/fleet/v4/server/fleet"
@@ -36,9 +37,71 @@ func (ds *Datastore) OpenframeMDMWindowsEnrollmentTeamID(ctx context.Context, en
 // openframeWindowsUUIDHeldByOtherTenant is true when a host of a tenant other than the third argument
 // holds the enrollment's host uuid (first argument) for the enrollment's tenant (second argument, NULL
 // for an enrollment from before tenants were recorded, which any tenant's host with the uuid holds). An
-// enrollment no host of its tenant holds any more (the host was deleted) is released.
+// enrollment no host of its tenant holds any more (the host was deleted) is released, and so is one without a host.
 const openframeWindowsUUIDHeldByOtherTenant = `EXISTS (SELECT 1 FROM hosts oh
-	WHERE oh.uuid = ? AND oh.team_id <=> COALESCE(?, oh.team_id) AND NOT (oh.team_id <=> ?))`
+	WHERE oh.uuid = ? AND oh.uuid <> '' AND oh.team_id <=> COALESCE(?, oh.team_id) AND NOT (oh.team_id <=> ?))`
+
+// openframeStaleWindowsHostAfter is how long a host has not reported before its hardware uuid can be released.
+const openframeStaleWindowsHostAfter = 24 * time.Hour
+
+// OpenframeReleaseStaleHardwareUUID releases the hardware uuid that stale records of the Windows host's own
+// machine still have, when the host is linked to the enrollment with mdmDeviceID.
+func (ds *Datastore) OpenframeReleaseStaleHardwareUUID(ctx context.Context, hostID uint, mdmDeviceID string) error {
+	return ds.withRetryTxx(ctx, func(tx sqlx.ExtContext) error {
+		var mdmDeviceHWID string
+		err := sqlx.GetContext(ctx, tx, &mdmDeviceHWID, `SELECT e.mdm_hardware_id FROM mdm_windows_enrollments e
+			JOIN hosts h ON h.id = ? AND e.team_id <=> h.team_id
+			WHERE e.mdm_device_id = ? ORDER BY e.id DESC LIMIT 1`, hostID, mdmDeviceID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return ctxerr.Wrap(ctx, err, "find the Windows MDM enrollment of the host's device")
+		}
+		return ds.openframeReleaseStaleHardwareUUID(ctx, tx, hostID, mdmDeviceHWID)
+	})
+}
+
+// openframeReleaseStaleHardwareUUID empties the hardware uuid of the other Windows hosts, of any tenant, that are
+// stale records of the host's own machine: the same uuid and the same real serial, and no report for
+// openframeStaleWindowsHostAfter. The host itself stays, with its history and its recovery key, and a machine that
+// reports again gets its uuid back with its next details. A host whose tenant has an enrollment with the uuid keeps
+// it, unless that is the host's own tenant and the enrollment named by mdmDeviceHWID.
+func (ds *Datastore) openframeReleaseStaleHardwareUUID(ctx context.Context, tx sqlx.ExtContext, hostID uint, mdmDeviceHWID string) error {
+	var stale []struct {
+		ID     uint   `db:"id"`
+		TeamID *uint  `db:"team_id"`
+		UUID   string `db:"uuid"`
+		Serial string `db:"hardware_serial"`
+	}
+	if err := sqlx.SelectContext(ctx, tx, &stale, `SELECT other.id, other.team_id, other.uuid, other.hardware_serial
+		FROM hosts self
+		JOIN hosts other ON other.uuid = self.uuid AND other.id <> self.id AND other.hardware_serial = self.hardware_serial
+		LEFT JOIN host_seen_times hst ON hst.host_id = other.id
+		WHERE self.id = ? AND self.uuid <> '' AND self.platform = 'windows' AND other.platform = 'windows'
+		AND COALESCE(hst.seen_time, other.created_at) < ?
+		AND NOT EXISTS (SELECT 1 FROM mdm_windows_enrollments e
+			WHERE e.host_uuid = other.uuid AND (e.team_id IS NULL OR e.team_id <=> other.team_id)
+			AND NOT (e.mdm_hardware_id = ? AND other.team_id <=> self.team_id))
+		ORDER BY other.id`, hostID, time.Now().UTC().Add(-openframeStaleWindowsHostAfter), mdmDeviceHWID); err != nil {
+		return ctxerr.Wrap(ctx, err, "find stale hosts with the Windows device's hardware uuid")
+	}
+	for _, other := range stale {
+		if fleet.IsPlaceholderHardwareSerial(other.Serial) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE hosts SET uuid = '' WHERE id = ? AND uuid = ?`, other.ID, other.UUID); err != nil {
+			return ctxerr.Wrap(ctx, err, "release the hardware uuid of a stale host")
+		}
+		ds.logger.InfoContext(ctx, "openframe: a stale host's hardware UUID is released to the machine's current host",
+			"host_id", hostID,
+			"stale_host_id", other.ID,
+			"stale_host_team_id", fleet.OpenframeTeamLogValue(other.TeamID),
+			"hardware_uuid", other.UUID,
+		)
+	}
+	return nil
+}
 
 // openframeWindowsEnrollConflict refuses (ConflictError) the identifiers of a Windows MDM enrollment into
 // teamID through the host with hostUUID that another device could be confused with: another host of any
@@ -111,15 +174,16 @@ func (ds *Datastore) openframeRecordWindowsEnrollmentTenant(ctx context.Context,
 }
 
 // OpenframeMDMWindowsPrepareEnrollment readies, in one transaction, the enrollment of a Windows device
-// into teamID through the host with hostUUID. Windows MDM sends commands and keeps profile statuses by
+// into teamID through the host hostID with hostUUID. It first takes hostUUID back from stale records of the same
+// machine (openframeReleaseStaleHardwareUUID). Windows MDM sends commands and keeps profile statuses by
 // the host's hardware uuid and by the device id the device chose, and the hardware id that names the
-// enrollment to replace also comes from the device; none of them is unique across tenants. So it first
+// enrollment to replace also comes from the device; none of them is unique across tenants. So it then
 // refuses (ConflictError), leaving everything as it is, when another host of any tenant has hostUUID,
 // another tenant's enrollment still held by its host has it, or the device id is another host's uuid
 // or another device's. Then it removes the device's previous enrollment, named by its hardware id,
 // when that enrollment is teamID's or released (MDMWindowsDeleteEnrolledDeviceOnReenrollment, with the
 // host state cleared only on teamID's host); one another tenant's host still holds refuses it too.
-func (ds *Datastore) OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, hostUUID, mdmDeviceHWID, mdmDeviceID string, teamID uint) error {
+func (ds *Datastore) OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, hostID uint, hostUUID, mdmDeviceHWID, mdmDeviceID string, teamID uint) error {
 	const (
 		loadStmt        = `SELECT host_uuid, team_id FROM mdm_windows_enrollments WHERE mdm_hardware_id = ? FOR UPDATE`
 		heldStmt        = `SELECT ` + openframeWindowsUUIDHeldByOtherTenant
@@ -137,6 +201,9 @@ func (ds *Datastore) OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, h
 	}
 
 	return ds.withRetryTxx(ctx, func(tx sqlx.ExtContext) error {
+		if err := ds.openframeReleaseStaleHardwareUUID(ctx, tx, hostID, mdmDeviceHWID); err != nil {
+			return err
+		}
 		if err := openframeWindowsEnrollConflict(ctx, tx, hostUUID, mdmDeviceHWID, mdmDeviceID, teamID); err != nil {
 			return err
 		}
@@ -182,12 +249,13 @@ func (ds *Datastore) OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, h
 
 // OpenframeUpdateMDMWindowsEnrollmentHost is UpdateMDMWindowsEnrollmentsHostUUID for shared mode: the
 // device id comes from the device, so the enrollment is linked to the host only when both belong to the
-// same tenant. The host is named by id, which, unlike its uuid, no host of another tenant shares.
+// same tenant. The host is named by id, which, unlike its uuid, no host of another tenant shares. A host whose uuid
+// was released is linked once its details have given it back.
 func (ds *Datastore) OpenframeUpdateMDMWindowsEnrollmentHost(ctx context.Context, hostID uint, mdmDeviceID string) (bool, error) {
 	const stmt = `UPDATE mdm_windows_enrollments e
 		JOIN hosts h ON h.id = ?
 		SET e.host_uuid = h.uuid
-		WHERE e.mdm_device_id = ? AND e.host_uuid <> h.uuid AND e.team_id = h.team_id`
+		WHERE e.mdm_device_id = ? AND e.host_uuid <> h.uuid AND h.uuid <> '' AND e.team_id = h.team_id`
 	res, err := ds.writer(ctx).ExecContext(ctx, stmt, hostID, mdmDeviceID)
 	if err != nil {
 		return false, ctxerr.Wrap(ctx, err, "setting host_uuid for windows enrollment of the host's tenant")

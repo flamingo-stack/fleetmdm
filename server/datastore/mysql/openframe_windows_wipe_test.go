@@ -86,7 +86,7 @@ func TestOpenframeWindowsWipeLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, cmdUUID, cmdB)
 
-	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(openframeSharedCtx(t.Context()), hostA.UUID, "hw-a", "dev-a2", f.teamA.ID))
+	require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(openframeSharedCtx(t.Context()), hostA.ID, hostA.UUID, "hw-a", "dev-a2", f.teamA.ID))
 	f.enroll(t, "hw-a", "dev-a2", hostA.UUID, &f.teamA.ID)
 	f.requireWipe(t, ctxA, hostA, fleet.DeviceStatusUnlocked, fleet.PendingActionNone)
 	f.requireWipe(t, ctxB, hostB, fleet.DeviceStatusUnlocked, fleet.PendingActionWipe)
@@ -304,7 +304,7 @@ func TestOpenframeWindowsWipeLostWithEnrollment(t *testing.T) {
 
 	t.Run("a new hardware id leaves no stuck wipe", func(t *testing.T) {
 		require.Empty(t, pending(fleet.OpenframeWindowsWipeFilter{MDMHardwareID: "hw-lost-new"}))
-		require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(shared, hostA.UUID, "hw-lost-new", "dev-lost-new", f.teamA.ID))
+		require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(shared, hostA.ID, hostA.UUID, "hw-lost-new", "dev-lost-new", f.teamA.ID))
 		f.requireWipe(t, ctx, hostA, fleet.DeviceStatusUnlocked, fleet.PendingActionWipe)
 		require.Equal(t, 1, f.queued(t, cmdUUID), "kept until the new enrollment is stored")
 
@@ -635,7 +635,7 @@ func TestOpenframeWindowsWipeClones(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			enroll := func(hwID, deviceID, hostUUID string) {
 				if tc.team != nil {
-					require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(openframeSharedCtx(t.Context()), hostUUID, hwID, deviceID, *tc.team))
+					require.NoError(t, f.ds.OpenframeMDMWindowsPrepareEnrollment(openframeSharedCtx(t.Context()), 0, hostUUID, hwID, deviceID, *tc.team))
 				}
 				f.enroll(t, hwID, deviceID, hostUUID, tc.team)
 			}

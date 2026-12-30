@@ -163,6 +163,15 @@ func TestOpenframeMachineIdentity(t *testing.T) {
 		require.Equal(t, "uuid-team-1", *hostOf(t, foreign.ID).OsqueryHostID)
 	})
 
+	t.Run("a host whose hardware uuid was released gets it back with the key", func(t *testing.T) {
+		existing := enrolledHost(t, "", "uuid-released-1", "onk-released-1", nil, longAgo)
+
+		enrolled := mustEnroll(t, ctx, enrollment{uuid: "uuid-released-1", identifier: "machine-released-1", nodeKey: "onk-released-1b", previousNodeKey: "onk-released-1"})
+
+		require.Equal(t, existing.ID, enrolled.ID)
+		require.Equal(t, "uuid-released-1", enrolled.UUID)
+	})
+
 	t.Run("without OpenFrame mode the previous key is ignored, as upstream", func(t *testing.T) {
 		existing := enrolledHost(t, "uuid-plain-1", "uuid-plain-1", "onk-plain-1", nil, longAgo)
 

@@ -3133,6 +3133,9 @@ func (svc *Service) storeWindowsMDMEnrolledDevice(ctx context.Context, userID st
 	// <<< OPENFRAME(windows-mdm-tenant)
 
 	if err := svc.ds.MDMWindowsInsertEnrolledDevice(ctx, enrolledDevice); err != nil {
+		// >>> OPENFRAME(windows-host-mdm): why Fleet refused the enrollment — openframe/docs/windows-host-mdm.md
+		svc.openframeRecordWindowsMDMRefusal(ctx, err)
+		// <<< OPENFRAME(windows-host-mdm)
 		return err
 	}
 	// >>> OPENFRAME(windows-wipe): a wipe queued for the host's other enrollments is recorded as failed — openframe/docs/windows-wipe.md

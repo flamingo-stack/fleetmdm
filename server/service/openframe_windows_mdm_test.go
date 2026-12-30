@@ -7,7 +7,9 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"sync"
 	"sync/atomic"
@@ -151,7 +153,7 @@ func TestOpenframeWindowsMDMDeviceTenant(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, teamB, got)
 	require.Equal(t, &teamB, openframeWindowsMDMEnrollTeamID(ctx), "the enrollment records the enrolling host's tenant")
-	require.Equal(t, "uuid-b", ctx.Value(openframeWindowsMDMEnrollHostCtxKey{}), "the enrolling host's uuid is kept for the identifier checks")
+	require.Equal(t, "uuid-b", openframeWindowsMDMEnrollHost(ctx).uuid, "the enrolling host's uuid is kept for the identifier checks")
 
 	_, err = svc.openframeWindowsMDMEnrollContext(t.Context(), "", fleet.WindowsMDMEnrollTypeAutomatic, true)
 	require.Error(t, err, "shared mode enrolls only through the agent")
@@ -173,8 +175,8 @@ func TestOpenframeWindowsMDMDeviceTenant(t *testing.T) {
 func TestOpenframeWindowsReenrollmentDeletesOnlyOwnTenant(t *testing.T) {
 	ds := openframeWindowsTenantStore()
 	var prepared []string
-	ds.OpenframeMDMWindowsPrepareEnrollmentFunc = func(_ context.Context, hostUUID, hwID, deviceID string, teamID uint) error {
-		prepared = append(prepared, fmt.Sprintf("%s/%s/%s/%d", hostUUID, hwID, deviceID, teamID))
+	ds.OpenframeMDMWindowsPrepareEnrollmentFunc = func(_ context.Context, hostID uint, hostUUID, hwID, deviceID string, teamID uint) error {
+		prepared = append(prepared, fmt.Sprintf("%d/%s/%s/%s/%d", hostID, hostUUID, hwID, deviceID, teamID))
 		return nil
 	}
 	ds.MDMWindowsDeleteEnrolledDeviceOnReenrollmentFunc = func(context.Context, string) error { return nil }
@@ -183,15 +185,40 @@ func TestOpenframeWindowsReenrollmentDeletesOnlyOwnTenant(t *testing.T) {
 		{Name: syncml.ReqSecTokenContextItemDeviceID, Value: "dev-1"},
 	}}}
 
-	ctx := context.WithValue(openframeWithWindowsMDMTeam(t.Context(), openframeTestTeamB), openframeWindowsMDMEnrollHostCtxKey{}, "uuid-b")
+	ctx := context.WithValue(openframeWithWindowsMDMTeam(t.Context(), openframeTestTeamB), openframeWindowsMDMEnrollHostCtxKey{}, openframeEnrollingHost{id: 2, uuid: "uuid-b"})
 	require.NoError(t, svc.openframeDeleteWindowsDeviceOnReenrollment(ctx, msg, "hw-1"))
-	require.Equal(t, []string{fmt.Sprintf("uuid-b/hw-1/dev-1/%d", openframeTestTeamB)}, prepared,
+	require.Equal(t, []string{fmt.Sprintf("2/uuid-b/hw-1/dev-1/%d", openframeTestTeamB)}, prepared,
 		"shared mode checks the identifiers and removes within the enrolling tenant, in one call")
 	require.False(t, ds.MDMWindowsDeleteEnrolledDeviceOnReenrollmentFuncInvoked)
 
 	require.NoError(t, svc.openframeDeleteWindowsDeviceOnReenrollment(t.Context(), msg, "hw-1"))
 	require.True(t, ds.MDMWindowsDeleteEnrolledDeviceOnReenrollmentFuncInvoked, "outside shared mode as upstream")
 	require.Len(t, prepared, 1)
+}
+
+func TestOpenframeWindowsMDMRefusalIsRecorded(t *testing.T) {
+	ds := openframeWindowsTenantStore()
+	var recorded []string
+	ds.OpenframeRecordWindowsMDMEnrollErrorFunc = func(_ context.Context, hostID uint, enrollError string) error {
+		recorded = append(recorded, fmt.Sprintf("%d %s", hostID, enrollError))
+		return errors.New("not recorded")
+	}
+	var prepareErr error
+	ds.OpenframeMDMWindowsPrepareEnrollmentFunc = func(context.Context, uint, string, string, string, uint) error { return prepareErr }
+	svc := &Service{ds: ds, logger: slog.New(slog.DiscardHandler)}
+	msg := &fleet.RequestSecurityToken{AdditionalContext: fleet.AdditionalContext{ContextItems: []fleet.ContextItem{
+		{Name: syncml.ReqSecTokenContextItemDeviceID, Value: "dev-1"},
+	}}}
+	ctx := context.WithValue(openframeWithWindowsMDMTeam(t.Context(), openframeTestTeamB), openframeWindowsMDMEnrollHostCtxKey{}, openframeEnrollingHost{id: 2, uuid: "uuid-b"})
+
+	require.NoError(t, svc.openframeDeleteWindowsDeviceOnReenrollment(ctx, msg, "hw-1"))
+	prepareErr = errors.New("database is down")
+	require.ErrorIs(t, svc.openframeDeleteWindowsDeviceOnReenrollment(ctx, msg, "hw-1"), prepareErr)
+	require.Empty(t, recorded, "only a refusal is recorded")
+
+	prepareErr = &fleet.ConflictError{Message: "another host has the uuid"}
+	require.ErrorIs(t, svc.openframeDeleteWindowsDeviceOnReenrollment(ctx, msg, "hw-1"), prepareErr)
+	require.Equal(t, []string{"2 Fleet refused the enrollment: another host has the uuid"}, recorded)
 }
 
 func TestOpenframeWindowsMDMPinnedContext(t *testing.T) {
