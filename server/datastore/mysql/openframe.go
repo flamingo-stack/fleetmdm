@@ -311,7 +311,7 @@ func (ds *Datastore) openframeMoveHostToIdentifier(ctx context.Context, tx sqlx.
 		}
 		return false, ctxerr.Wrap(ctx, err, "find host by previous orbit node key")
 	}
-	if !strings.EqualFold(held.UUID, hostInfo.HardwareUUID) {
+	if held.UUID != "" && !strings.EqualFold(held.UUID, hostInfo.HardwareUUID) {
 		return false, nil
 	}
 	if held.OsqueryHostID == identifier {

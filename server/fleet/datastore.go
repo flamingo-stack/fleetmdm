@@ -1232,10 +1232,14 @@ type Datastore interface {
 	// OpenframeMDMWindowsEnrollmentTeamID returns the tenant team a Windows MDM enrollment enrolled into, or nil when
 	// it has none recorded.
 	OpenframeMDMWindowsEnrollmentTeamID(ctx context.Context, enrollmentID uint) (*uint, error)
-	// OpenframeMDMWindowsPrepareEnrollment readies, in one transaction, a Windows MDM enrollment into teamID: it refuses
-	// (ConflictError, nothing changed) identifiers another device could be confused with, then removes the device's
-	// previous enrollment when it is teamID's or released.
-	OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, hostUUID, mdmDeviceHWID, mdmDeviceID string, teamID uint) error
+	// OpenframeMDMWindowsPrepareEnrollment readies, in one transaction, a Windows MDM enrollment into teamID: it takes
+	// the hardware UUID back from stale records of the host's own machine, refuses (ConflictError, nothing changed)
+	// identifiers another device could be confused with, then removes the device's previous enrollment when it is
+	// teamID's or released.
+	OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, hostID uint, hostUUID, mdmDeviceHWID, mdmDeviceID string, teamID uint) error
+	// OpenframeReleaseStaleHardwareUUID takes the hardware UUID of the Windows host, whose device has this MDM device id,
+	// back from stale records of the same machine.
+	OpenframeReleaseStaleHardwareUUID(ctx context.Context, hostID uint, mdmDeviceID string) error
 	// OpenframeUpdateMDMWindowsEnrollmentHost is UpdateMDMWindowsEnrollmentsHostUUID that links the enrollment to the
 	// host only when both belong to the same tenant.
 	OpenframeUpdateMDMWindowsEnrollmentHost(ctx context.Context, hostID uint, mdmDeviceID string) (bool, error)
@@ -1274,7 +1278,8 @@ type Datastore interface {
 	OpenframeSetHostWindowsMDM(ctx context.Context, hostID uint, mdm OpenframeHostWindowsMDM) error
 	// OpenframeSetHostBitLocker records the BitLocker state the Windows host reported.
 	OpenframeSetHostBitLocker(ctx context.Context, hostID uint, bitLocker OpenframeHostBitLocker) error
-	// OpenframeRecordWindowsMDMEnrollError records why the Windows host failed to enroll in MDM.
+	// OpenframeRecordWindowsMDMEnrollError records why the Windows host failed to enroll in MDM. A reason Fleet recorded
+	// for its own refusal is not replaced by the bare code Windows gives for one.
 	OpenframeRecordWindowsMDMEnrollError(ctx context.Context, hostID uint, enrollError string) error
 	// OpenframeRecordWindowsMDMCheckIn records an MDM session of the Windows host of the tenant in ctx, at most once
 	// every 15 minutes.

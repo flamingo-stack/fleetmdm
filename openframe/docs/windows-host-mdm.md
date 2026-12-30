@@ -43,6 +43,10 @@ fleetd sends the same error again at most once an hour, another error at once. I
 failed attempts are up to an hour apart ([agent-windows-mdm-retry.md](agent-windows-mdm-retry.md)). The server keeps the
 first 255 characters. Fleet servers without the endpoint answer 404, which fleetd logs.
 
+Windows tells fleetd nothing of why Fleet refused an enrollment, only the code `0x80180008`. So Fleet itself records the
+reason of its refusal in `enroll_error`, starting with `Fleet refused the enrollment: `, and fleetd's report with that
+code does not replace it. A report with another error does.
+
 ## Check-in
 
 A trusted management session (the device certificate names the device) records the check-in; the rekey step, which
