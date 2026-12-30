@@ -120,14 +120,30 @@ func (svc *Service) openframeDeleteWindowsDeviceOnReenrollment(ctx context.Conte
 			return svc.ds.MDMWindowsDeleteEnrolledDeviceOnReenrollment(ctx, mdmDeviceHWID)
 		})
 	}
-	hostUUID, _ := ctx.Value(openframeWindowsMDMEnrollHostCtxKey{}).(string)
+	host := openframeWindowsMDMEnrollHost(ctx)
 	deviceID, err := GetContextItem(secTokenMsg, syncml.ReqSecTokenContextItemDeviceID)
 	if err != nil {
 		return err
 	}
-	return svc.openframeFailLostWindowsWipes(ctx, lost, func() error {
-		return svc.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, hostUUID, mdmDeviceHWID, deviceID, *teamID)
+	err = svc.openframeFailLostWindowsWipes(ctx, lost, func() error {
+		return svc.ds.OpenframeMDMWindowsPrepareEnrollment(ctx, host.id, host.uuid, mdmDeviceHWID, deviceID, *teamID)
 	})
+	svc.openframeRecordWindowsMDMRefusal(ctx, err)
+	return err
+}
+
+// openframeRecordWindowsMDMRefusal records on the enrolling host why Fleet refused the enrollment: Windows gets the
+// reason in a SOAP fault and gives the agent only a code.
+func (svc *Service) openframeRecordWindowsMDMRefusal(ctx context.Context, err error) {
+	var conflict *fleet.ConflictError
+	host := openframeWindowsMDMEnrollHost(ctx)
+	if host.id == 0 || !errors.As(err, &conflict) {
+		return
+	}
+	if err := svc.ds.OpenframeRecordWindowsMDMEnrollError(ctx, host.id, fleet.OpenframeWindowsMDMRefusalPrefix+conflict.Message); err != nil {
+		svc.logger.WarnContext(ctx, "recording why Fleet refused a Windows MDM enrollment", "err", err, "host_id", host.id)
+		ctxerr.Handle(ctx, err)
+	}
 }
 
 // openframeWindowsMDMEnrollContext names the tenant of the host enrolling with this orbit node key.
@@ -151,10 +167,20 @@ func (svc *Service) openframeWindowsMDMEnrollContext(ctx context.Context, orbitN
 	if err != nil {
 		return ctx, err
 	}
-	return context.WithValue(ctx, openframeWindowsMDMEnrollHostCtxKey{}, host.UUID), nil
+	return context.WithValue(ctx, openframeWindowsMDMEnrollHostCtxKey{}, openframeEnrollingHost{id: host.ID, uuid: host.UUID}), nil
 }
 
 type openframeWindowsMDMEnrollHostCtxKey struct{}
+
+type openframeEnrollingHost struct {
+	id   uint
+	uuid string
+}
+
+func openframeWindowsMDMEnrollHost(ctx context.Context) openframeEnrollingHost {
+	host, _ := ctx.Value(openframeWindowsMDMEnrollHostCtxKey{}).(openframeEnrollingHost)
+	return host
+}
 
 func openframeWindowsMDMTeamOfHost(ctx context.Context, teamID *uint) (context.Context, error) {
 	if teamID == nil || *teamID == 0 {

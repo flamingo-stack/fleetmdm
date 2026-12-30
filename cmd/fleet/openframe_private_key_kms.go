@@ -16,12 +16,11 @@ import (
 	"github.com/fleetdm/fleet/v4/server/config"
 	"github.com/fleetdm/fleet/v4/server/contexts/ctxerr"
 	"github.com/fleetdm/fleet/v4/server/datastore/mysql"
+	"github.com/fleetdm/fleet/v4/server/fleet"
 	"google.golang.org/api/cloudkms/v1"
 	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 )
-
-const openframeServerPrivateKeyAAD = "openframe/fleet/server-private-key/v1"
 
 var openframeCRC32C = crc32.MakeTable(crc32.Castagnoli)
 
@@ -50,8 +49,21 @@ func openframeServerPrivateKeyFromKMS(
 		initFatal(err, "load server private key through Cloud KMS")
 		return ""
 	}
+	if key == "" {
+		return ""
+	}
 	logger.InfoContext(ctx, "server private key loaded through Cloud KMS", "kms_key", cfg.Server.PrivateKeyKMSKey)
 	return key
+}
+
+// openframeKeepAppleMDMFlags restores the stored Apple MDM flags when the server started without the server
+// private key: it can't tell whether Apple MDM is configured, and every Fleet on the database reads them.
+func openframeKeepAppleMDMFlags(cfg *config.FleetConfig, appCfg *fleet.AppConfig, stored fleet.MDM) {
+	if cfg.Server.PrivateKeyKMSKey == "" || cfg.Server.PrivateKey != "" {
+		return
+	}
+	appCfg.MDM.EnabledAndConfigured = stored.EnabledAndConfigured
+	appCfg.MDM.AppleBMEnabledAndConfigured = stored.AppleBMEnabledAndConfigured
 }
 
 func openframeNewServerPrivateKey() (string, error) {
@@ -67,12 +79,12 @@ type openframeCloudKMS struct {
 	maxElapsed time.Duration
 }
 
-func (k openframeCloudKMS) Encrypt(ctx context.Context, keyName string, plaintext []byte) ([]byte, error) {
+func (k openframeCloudKMS) Encrypt(ctx context.Context, keyName string, plaintext, aad []byte) ([]byte, error) {
 	req := &cloudkms.EncryptRequest{
 		Plaintext:                         base64.StdEncoding.EncodeToString(plaintext),
 		PlaintextCrc32c:                   openframeCRC32CValue(plaintext),
-		AdditionalAuthenticatedData:       base64.StdEncoding.EncodeToString([]byte(openframeServerPrivateKeyAAD)),
-		AdditionalAuthenticatedDataCrc32c: openframeCRC32CValue([]byte(openframeServerPrivateKeyAAD)),
+		AdditionalAuthenticatedData:       base64.StdEncoding.EncodeToString(aad),
+		AdditionalAuthenticatedDataCrc32c: openframeCRC32CValue(aad),
 	}
 	var ciphertext []byte
 	err := k.retry(ctx, func() error {
@@ -96,12 +108,12 @@ func (k openframeCloudKMS) Encrypt(ctx context.Context, keyName string, plaintex
 	return ciphertext, err
 }
 
-func (k openframeCloudKMS) Decrypt(ctx context.Context, keyName string, ciphertext []byte) ([]byte, error) {
+func (k openframeCloudKMS) Decrypt(ctx context.Context, keyName string, ciphertext, aad []byte) ([]byte, error) {
 	req := &cloudkms.DecryptRequest{
 		Ciphertext:                        base64.StdEncoding.EncodeToString(ciphertext),
 		CiphertextCrc32c:                  openframeCRC32CValue(ciphertext),
-		AdditionalAuthenticatedData:       base64.StdEncoding.EncodeToString([]byte(openframeServerPrivateKeyAAD)),
-		AdditionalAuthenticatedDataCrc32c: openframeCRC32CValue([]byte(openframeServerPrivateKeyAAD)),
+		AdditionalAuthenticatedData:       base64.StdEncoding.EncodeToString(aad),
+		AdditionalAuthenticatedDataCrc32c: openframeCRC32CValue(aad),
 	}
 	var plaintext []byte
 	err := k.retry(ctx, func() error {

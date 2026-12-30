@@ -137,6 +137,9 @@ func (svc *Service) GetMDMAppleCommandResults(ctx context.Context, commandUUID s
 	if err != nil {
 		return nil, err
 	}
+	// >>> OPENFRAME(macos-lock): no unlock PIN in command results — openframe/docs/macos-lock.md
+	openframeHideLockPIN(ctx, results)
+	// <<< OPENFRAME(macos-lock)
 
 	// now we can load the hosts (lite) corresponding to those command results,
 	// and do the final authorization check with the proper team(s). Include observers,
@@ -3706,6 +3709,11 @@ func (svc *MDMAppleCheckinAndCommandService) RegisterResultsHandler(commandType 
 //
 // [1]: https://developer.apple.com/documentation/devicemanagement/authenticate
 func (svc *MDMAppleCheckinAndCommandService) Authenticate(r *mdm.Request, m *mdm.Authenticate) error {
+	// >>> OPENFRAME(macos-wipe): nanomdm has just dropped the commands queued for the Mac — openframe/docs/macos-wipe.md
+	if err := svc.openframeFailLostMacOSCommands(r.Context, r.ID, openframeMacOSLostByEnrollment); err != nil {
+		return err
+	}
+	// <<< OPENFRAME(macos-wipe)
 	var scepRenewalInProgress bool
 	existingDeviceInfo, err := svc.ds.GetHostMDMCheckinInfo(r.Context, r.ID)
 	if err != nil {
@@ -3985,6 +3993,11 @@ func (svc *MDMAppleCheckinAndCommandService) TokenUpdate(r *mdm.Request, m *mdm.
 //
 // [1]: https://developer.apple.com/documentation/devicemanagement/check_out
 func (svc *MDMAppleCheckinAndCommandService) CheckOut(r *mdm.Request, m *mdm.CheckOut) error {
+	// >>> OPENFRAME(macos-wipe): a Mac without MDM gets no lock or wipe — openframe/docs/macos-wipe.md
+	if err := svc.openframeFailLostMacOSCommands(r.Context, r.ID, openframeMacOSLostByUnenrollment); err != nil {
+		return err
+	}
+	// <<< OPENFRAME(macos-wipe)
 	info, err := svc.ds.GetHostMDMCheckinInfo(r.Context, m.Enrollment.Identifier())
 	if err != nil {
 		return err
@@ -4130,6 +4143,11 @@ func (svc *MDMAppleCheckinAndCommandService) CommandAndReportResults(r *mdm.Requ
 
 		// if there is a deleted device, it means there is no hosts entry so no need to clean the lock
 		if deletedDevice == nil {
+			// >>> OPENFRAME(macos-lock): record the unlock of a Mac — openframe/docs/macos-lock.md
+			if err := svc.openframeUnlockMacOSHosts(r.Context, cmdResult.UDID); err != nil {
+				return nil, err
+			}
+			// <<< OPENFRAME(macos-lock)
 			if err := svc.ds.CleanAppleMDMLock(r.Context, cmdResult.UDID); err != nil {
 				return nil, ctxerr.Wrap(r.Context, err, "cleaning macOS host lock/wipe status")
 			}
@@ -4219,9 +4237,29 @@ func (svc *MDMAppleCheckinAndCommandService) CommandAndReportResults(r *mdm.Requ
 			cmdResult.Status == fleet.MDMAppleStatusCommandFormatError {
 			succeeded := cmdResult.Status == fleet.MDMAppleStatusAcknowledged
 			failed := cmdResult.Status == fleet.MDMAppleStatusError
+			// >>> OPENFRAME(macos-lock): the host whose lock this answers — openframe/docs/macos-lock.md
+			openframeLockHosts, err := svc.openframeMacOSHostsPendingLock(r.Context, requestType, cmdResult.Identifier(), cmdResult.CommandUUID)
+			if err != nil {
+				return nil, err
+			}
+			// <<< OPENFRAME(macos-lock)
+			// >>> OPENFRAME(macos-wipe): the host whose wipe this answers — openframe/docs/macos-wipe.md
+			openframeWipeHosts, err := svc.openframeMacOSHostsPendingWipe(r.Context, requestType, cmdResult.Identifier(), cmdResult.CommandUUID)
+			if err != nil {
+				return nil, err
+			}
+			// <<< OPENFRAME(macos-wipe)
 			if err := svc.ds.UpdateHostLockWipeStatusFromAppleMDMResult(r.Context, cmdResult.Identifier(), cmdResult.CommandUUID, requestType, succeeded); err != nil {
 				return nil, err
 			}
+			// >>> OPENFRAME(macos-lock): record whether the Mac locked — openframe/docs/macos-lock.md
+			svc.openframeRecordMacOSLockResult(r.Context, openframeLockHosts, succeeded, apple_mdm.FmtErrorChain(cmdResult.ErrorChain))
+			// <<< OPENFRAME(macos-lock)
+			// >>> OPENFRAME(macos-wipe): record the wipe for the host it was requested for — openframe/docs/macos-wipe.md
+			if requestType == openframeEraseDeviceRequestType && fleet.OpenframeMacOSWipeEnabled(r.Context) {
+				return nil, svc.openframeRecordMacOSWipeResult(r.Context, openframeWipeHosts, succeeded, apple_mdm.FmtErrorChain(cmdResult.ErrorChain))
+			}
+			// <<< OPENFRAME(macos-wipe)
 			// If succesful or only if failed on non user-enrollment, as those always fail but never wipe.
 			if requestType == "EraseDevice" && (succeeded || (failed && r.Type == mdm.Device)) {
 				host, err := svc.ds.HostByIdentifier(r.Context, cmdResult.Identifier())

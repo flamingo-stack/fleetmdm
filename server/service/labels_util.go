@@ -24,8 +24,22 @@ func loadLabelsFromNames(ctx context.Context, ds fleet.Datastore, labelNames []s
 
 // >>> OPENFRAME(host-assignments): fork-only host-ID validation helper for policy/query host assignments — openframe/docs/architecture-host-assignments.md
 func verifyHostsToAssociate(ctx context.Context, ds fleet.Datastore, hostIDs []uint) error {
+	_, unknown, err := splitKnownHosts(ctx, ds, hostIDs)
+	if err != nil {
+		return err
+	}
+	if len(unknown) > 0 {
+		return ctxerr.Wrap(ctx, badRequest("one or more hosts specified in hosts_include_any do not exist"))
+	}
+	return nil
+}
+
+// splitKnownHosts de-duplicates hostIDs and splits them, in order, into the ones that exist and the
+// ones that do not. ListHostsLiteByIDs is scoped to the pinned team, so another tenant's host id is
+// unknown here, the same as an id that does not exist.
+func splitKnownHosts(ctx context.Context, ds fleet.Datastore, hostIDs []uint) (known, unknown []uint, err error) {
 	if len(hostIDs) == 0 {
-		return nil
+		return nil, nil, nil
 	}
 
 	seen := make(map[uint]struct{})
@@ -40,14 +54,21 @@ func verifyHostsToAssociate(ctx context.Context, ds fleet.Datastore, hostIDs []u
 
 	hosts, err := ds.ListHostsLiteByIDs(ctx, uniqueHostIDs)
 	if err != nil {
-		return ctxerr.Wrap(ctx, err, "list hosts by ids")
+		return nil, nil, ctxerr.Wrap(ctx, err, "list hosts by ids")
 	}
 
-	if len(hosts) != len(uniqueHostIDs) {
-		return ctxerr.Wrap(ctx, badRequest("one or more hosts specified in hosts_include_any do not exist"))
+	found := make(map[uint]struct{}, len(hosts))
+	for _, h := range hosts {
+		found[h.ID] = struct{}{}
 	}
-
-	return nil
+	for _, id := range uniqueHostIDs {
+		if _, ok := found[id]; ok {
+			known = append(known, id)
+		} else {
+			unknown = append(unknown, id)
+		}
+	}
+	return known, unknown, nil
 }
 
 // <<< OPENFRAME(host-assignments)

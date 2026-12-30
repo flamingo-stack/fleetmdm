@@ -15,11 +15,12 @@ import (
 )
 
 type OpenframeKeyWrapper interface {
-	Encrypt(ctx context.Context, keyName string, plaintext []byte) ([]byte, error)
-	Decrypt(ctx context.Context, keyName string, ciphertext []byte) ([]byte, error)
+	Encrypt(ctx context.Context, keyName string, plaintext, aad []byte) ([]byte, error)
+	Decrypt(ctx context.Context, keyName string, ciphertext, aad []byte) ([]byte, error)
 }
 
 const (
+	openframeServerPrivateKeyAAD                = "openframe/fleet/server-private-key/v1"
 	openframeServerPrivateKeyLockName           = "openframe_server_private_key"
 	openframeServerPrivateKeyLockTimeoutSeconds = 300
 )
@@ -43,6 +44,8 @@ type openframeServerPrivateKeyRow struct {
 	WrappedKey []byte `db:"wrapped_key"`
 }
 
+// OpenframeLoadServerPrivateKey returns the server private key, or "" when none is wrapped with kmsKeyName
+// and no stored wrap can be unwrapped to add one.
 func OpenframeLoadServerPrivateKey(
 	ctx context.Context,
 	db *sqlx.DB,
@@ -90,9 +93,11 @@ func openframeLoadServerPrivateKeyLocked(
 
 	var key, source string
 	if len(rows) > 0 {
-		key, source, err = openframeUnwrapAnyServerPrivateKey(ctx, wrapper, kmsKeyName, rows)
+		key, source, err = openframeUnwrapAnyServerPrivateKey(ctx, wrapper, rows)
 		if err != nil {
-			return "", err
+			logger.WarnContext(ctx, "no server private key is wrapped with the configured Cloud KMS key and no stored wrap could be unwrapped; "+
+				"starting without the server private key", "kms_key", kmsKeyName, "wraps", len(rows), "err", err)
+			return "", nil
 		}
 	} else {
 		key, err = openframeNewServerPrivateKey(ctx, conn, newKey)
@@ -101,7 +106,7 @@ func openframeLoadServerPrivateKeyLocked(
 		}
 	}
 
-	wrapped, err := wrapper.Encrypt(ctx, kmsKeyName, []byte(key))
+	wrapped, err := wrapper.Encrypt(ctx, kmsKeyName, []byte(key), []byte(openframeServerPrivateKeyAAD))
 	if err != nil {
 		return "", ctxerr.Wrapf(ctx, err, "wrapping server private key with %s", kmsKeyName)
 	}
@@ -139,19 +144,17 @@ func openframeNewServerPrivateKey(ctx context.Context, conn *sqlx.Conn, newKey f
 func openframeUnwrapAnyServerPrivateKey(
 	ctx context.Context,
 	wrapper OpenframeKeyWrapper,
-	kmsKeyName string,
 	rows []openframeServerPrivateKeyRow,
 ) (string, string, error) {
 	errs := make([]error, 0, len(rows))
 	for i := range rows {
-		key, err := wrapper.Decrypt(ctx, rows[i].KMSKeyName, rows[i].WrappedKey)
+		key, err := wrapper.Decrypt(ctx, rows[i].KMSKeyName, rows[i].WrappedKey, []byte(openframeServerPrivateKeyAAD))
 		if err == nil {
 			return string(key), rows[i].KMSKeyName, nil
 		}
 		errs = append(errs, ctxerr.Wrap(ctx, err, rows[i].KMSKeyName))
 	}
-	return "", "", ctxerr.Wrapf(ctx, errors.Join(errs...),
-		"no server private key is wrapped with %s yet, and none of the stored wraps could be unwrapped to add it", kmsKeyName)
+	return "", "", errors.Join(errs...)
 }
 
 func openframeServerPrivateKeyWrapFor(rows []openframeServerPrivateKeyRow, kmsKeyName string) *openframeServerPrivateKeyRow {
@@ -198,7 +201,7 @@ func openframeUnwrapServerPrivateKey(
 	wrapper OpenframeKeyWrapper,
 	row *openframeServerPrivateKeyRow,
 ) (string, error) {
-	key, err := wrapper.Decrypt(ctx, row.KMSKeyName, row.WrappedKey)
+	key, err := wrapper.Decrypt(ctx, row.KMSKeyName, row.WrappedKey, []byte(openframeServerPrivateKeyAAD))
 	if err != nil {
 		return "", ctxerr.Wrapf(ctx, err, "unwrapping server private key with %s", row.KMSKeyName)
 	}

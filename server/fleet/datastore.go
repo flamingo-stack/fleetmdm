@@ -1232,10 +1232,14 @@ type Datastore interface {
 	// OpenframeMDMWindowsEnrollmentTeamID returns the tenant team a Windows MDM enrollment enrolled into, or nil when
 	// it has none recorded.
 	OpenframeMDMWindowsEnrollmentTeamID(ctx context.Context, enrollmentID uint) (*uint, error)
-	// OpenframeMDMWindowsPrepareEnrollment readies, in one transaction, a Windows MDM enrollment into teamID: it refuses
-	// (ConflictError, nothing changed) identifiers another device could be confused with, then removes the device's
-	// previous enrollment when it is teamID's or released.
-	OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, hostUUID, mdmDeviceHWID, mdmDeviceID string, teamID uint) error
+	// OpenframeMDMWindowsPrepareEnrollment readies, in one transaction, a Windows MDM enrollment into teamID: it takes
+	// the hardware UUID back from stale records of the host's own machine, refuses (ConflictError, nothing changed)
+	// identifiers another device could be confused with, then removes the device's previous enrollment when it is
+	// teamID's or released.
+	OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, hostID uint, hostUUID, mdmDeviceHWID, mdmDeviceID string, teamID uint) error
+	// OpenframeReleaseStaleHardwareUUID takes the hardware UUID of the Windows host, whose device has this MDM device id,
+	// back from stale records of the same machine.
+	OpenframeReleaseStaleHardwareUUID(ctx context.Context, hostID uint, mdmDeviceID string) error
 	// OpenframeUpdateMDMWindowsEnrollmentHost is UpdateMDMWindowsEnrollmentsHostUUID that links the enrollment to the
 	// host only when both belong to the same tenant.
 	OpenframeUpdateMDMWindowsEnrollmentHost(ctx context.Context, hostID uint, mdmDeviceID string) (bool, error)
@@ -1274,7 +1278,8 @@ type Datastore interface {
 	OpenframeSetHostWindowsMDM(ctx context.Context, hostID uint, mdm OpenframeHostWindowsMDM) error
 	// OpenframeSetHostBitLocker records the BitLocker state the Windows host reported.
 	OpenframeSetHostBitLocker(ctx context.Context, hostID uint, bitLocker OpenframeHostBitLocker) error
-	// OpenframeRecordWindowsMDMEnrollError records why the Windows host failed to enroll in MDM.
+	// OpenframeRecordWindowsMDMEnrollError records why the Windows host failed to enroll in MDM. A reason Fleet recorded
+	// for its own refusal is not replaced by the bare code Windows gives for one.
 	OpenframeRecordWindowsMDMEnrollError(ctx context.Context, hostID uint, enrollError string) error
 	// OpenframeRecordWindowsMDMCheckIn records an MDM session of the Windows host of the tenant in ctx, at most once
 	// every 15 minutes.
@@ -1293,6 +1298,29 @@ type Datastore interface {
 	// OpenframeReplaceWindowsRecoveryKey marks the host's current recovery key as one fleetd has to replace.
 	OpenframeReplaceWindowsRecoveryKey(ctx context.Context, hostID uint) error
 	// <<< OPENFRAME(windows-lock)
+
+	// >>> OPENFRAME(macos-lock): Mac lock and unlock — openframe/docs/macos-lock.md
+	// OpenframeMacOSLockReachesHost reports whether an MDM command sent to the host's hardware UUID reaches that host and
+	// no other.
+	OpenframeMacOSLockReachesHost(ctx context.Context, hostID uint) (bool, error)
+	// OpenframeMacOSHostsPendingLock returns the host a DeviceLock command was queued for, none once its success was
+	// recorded.
+	OpenframeMacOSHostsPendingLock(ctx context.Context, hostUUID, commandUUID string) ([]*Host, error)
+	// OpenframeUnlockMacOSHosts clears the lock of a Mac that checked in after it was locked and returns the hosts it
+	// unlocked.
+	OpenframeUnlockMacOSHosts(ctx context.Context, hostUUID string) ([]*Host, error)
+	// <<< OPENFRAME(macos-lock)
+
+	// >>> OPENFRAME(macos-wipe): Mac wipe — openframe/docs/macos-wipe.md
+	// OpenframeMacOSHostsPendingWipe returns the host an EraseDevice command was queued for.
+	OpenframeMacOSHostsPendingWipe(ctx context.Context, hostUUID, commandUUID string) ([]*Host, error)
+	// OpenframeCheckMacOSWipeDelivery reports whether a queued wipe may be sent to the Mac. One that may not is
+	// cancelled, and the hosts that had it are returned.
+	OpenframeCheckMacOSWipeDelivery(ctx context.Context, hostUUID, commandUUID string) (send bool, canceled []*Host, err error)
+	// OpenframeCancelLostMacOSCommands cancels the lock and the wipe that a Mac whose MDM enrollment ends or starts over
+	// has not answered, and returns the hosts that had them.
+	OpenframeCancelLostMacOSCommands(ctx context.Context, hostUUID string) ([]OpenframeMacOSLostCommands, error)
+	// <<< OPENFRAME(macos-wipe)
 
 	// >>> OPENFRAME(enroll-machine-identity)
 	// OpenframeRefuseSharedHardwareUUID refuses the MDM enrollment of a host whose hardware UUID another host of its team

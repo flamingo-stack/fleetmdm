@@ -206,7 +206,7 @@ type DeleteQueryByIDFunc func(ctx context.Context, id uint) error
 
 type DeleteQueriesFunc func(ctx context.Context, ids []uint) (uint, error)
 
-type AddQueryHostsFunc func(ctx context.Context, queryID uint, hostIDs []uint) (uint, error)
+type AddQueryHostsFunc func(ctx context.Context, queryID uint, hostIDs []uint, skipUnknown bool) (added uint, unknown []uint, err error)
 
 type RemoveQueryHostsFunc func(ctx context.Context, queryID uint, hostIDs []uint) (uint, error)
 
@@ -791,6 +791,10 @@ type OpenframeSetHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uin
 type OpenframeReplaceHostsDiskEncryptionFunc func(ctx context.Context, hostIDs []uint, generation int64, maxLift *uint) (fleet.OpenframeDiskEncryptionReplaced, error)
 
 type OpenframeLockWindowsHostFunc func(ctx context.Context, hostID uint, message string) (bool, error)
+
+type OpenframeLockMacOSHostFunc func(ctx context.Context, hostID uint, message string) (bool, error)
+
+type OpenframeReadMacOSUnlockPINFunc func(ctx context.Context, hostID uint) (*fleet.HostLockWipeStatus, error)
 
 type NewMDMUnsupportedConfigProfileFunc func(ctx context.Context, teamID uint, filename string) error
 
@@ -2143,6 +2147,12 @@ type Service struct {
 	OpenframeLockWindowsHostFunc        OpenframeLockWindowsHostFunc
 	OpenframeLockWindowsHostFuncInvoked bool
 
+	OpenframeLockMacOSHostFunc        OpenframeLockMacOSHostFunc
+	OpenframeLockMacOSHostFuncInvoked bool
+
+	OpenframeReadMacOSUnlockPINFunc        OpenframeReadMacOSUnlockPINFunc
+	OpenframeReadMacOSUnlockPINFuncInvoked bool
+
 	NewMDMUnsupportedConfigProfileFunc        NewMDMUnsupportedConfigProfileFunc
 	NewMDMUnsupportedConfigProfileFuncInvoked bool
 
@@ -3085,11 +3095,11 @@ func (s *Service) DeleteQueries(ctx context.Context, ids []uint) (uint, error) {
 	return s.DeleteQueriesFunc(ctx, ids)
 }
 
-func (s *Service) AddQueryHosts(ctx context.Context, queryID uint, hostIDs []uint) (uint, error) {
+func (s *Service) AddQueryHosts(ctx context.Context, queryID uint, hostIDs []uint, skipUnknown bool) (added uint, unknown []uint, err error) {
 	s.mu.Lock()
 	s.AddQueryHostsFuncInvoked = true
 	s.mu.Unlock()
-	return s.AddQueryHostsFunc(ctx, queryID, hostIDs)
+	return s.AddQueryHostsFunc(ctx, queryID, hostIDs, skipUnknown)
 }
 
 func (s *Service) RemoveQueryHosts(ctx context.Context, queryID uint, hostIDs []uint) (uint, error) {
@@ -5134,6 +5144,20 @@ func (s *Service) OpenframeLockWindowsHost(ctx context.Context, hostID uint, mes
 	s.OpenframeLockWindowsHostFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeLockWindowsHostFunc(ctx, hostID, message)
+}
+
+func (s *Service) OpenframeLockMacOSHost(ctx context.Context, hostID uint, message string) (bool, error) {
+	s.mu.Lock()
+	s.OpenframeLockMacOSHostFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeLockMacOSHostFunc(ctx, hostID, message)
+}
+
+func (s *Service) OpenframeReadMacOSUnlockPIN(ctx context.Context, hostID uint) (*fleet.HostLockWipeStatus, error) {
+	s.mu.Lock()
+	s.OpenframeReadMacOSUnlockPINFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeReadMacOSUnlockPINFunc(ctx, hostID)
 }
 
 func (s *Service) NewMDMUnsupportedConfigProfile(ctx context.Context, teamID uint, filename string) error {

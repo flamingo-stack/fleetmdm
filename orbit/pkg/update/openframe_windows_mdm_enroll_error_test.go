@@ -65,8 +65,8 @@ func TestOpenframeEnrollErrorSentOnFailedEnrollment(t *testing.T) {
 	require.NoError(t, receiver.Run(notifs))
 	require.Equal(t, []string{"0x80180014"}, client.sent)
 
+	receiver = &windowsMDMEnrollmentConfigReceiver{Frequency: time.Hour, nodeKeyGetter: client}
 	receiver.execEnrollFn = func(WindowsMDMEnrollmentArgs) error { return errIsWindowsServer }
-	receiver.openframeEnrollError = openframeEnrollErrorReport{}
 	client.sent = nil
 	require.NoError(t, receiver.Run(notifs))
 	require.Empty(t, client.sent, "a Windows Server is not an enrollment error")

@@ -858,7 +858,9 @@ type OpenframeGetWindowsWSTEPFunc func(ctx context.Context, teamID uint) (certPE
 
 type OpenframeMDMWindowsEnrollmentTeamIDFunc func(ctx context.Context, enrollmentID uint) (*uint, error)
 
-type OpenframeMDMWindowsPrepareEnrollmentFunc func(ctx context.Context, hostUUID string, mdmDeviceHWID string, mdmDeviceID string, teamID uint) error
+type OpenframeMDMWindowsPrepareEnrollmentFunc func(ctx context.Context, hostID uint, hostUUID string, mdmDeviceHWID string, mdmDeviceID string, teamID uint) error
+
+type OpenframeReleaseStaleHardwareUUIDFunc func(ctx context.Context, hostID uint, mdmDeviceID string) error
 
 type OpenframeUpdateMDMWindowsEnrollmentHostFunc func(ctx context.Context, hostID uint, mdmDeviceID string) (bool, error)
 
@@ -893,6 +895,18 @@ type OpenframeHostMDMActionRefsFunc func(ctx context.Context, hostID uint) (flee
 type OpenframeLockWindowsHostViaScriptFunc func(ctx context.Context, request *fleet.HostScriptRequestPayload, expected fleet.OpenframeHostMDMActionRefs) error
 
 type OpenframeReplaceWindowsRecoveryKeyFunc func(ctx context.Context, hostID uint) error
+
+type OpenframeMacOSLockReachesHostFunc func(ctx context.Context, hostID uint) (bool, error)
+
+type OpenframeMacOSHostsPendingLockFunc func(ctx context.Context, hostUUID string, commandUUID string) ([]*fleet.Host, error)
+
+type OpenframeUnlockMacOSHostsFunc func(ctx context.Context, hostUUID string) ([]*fleet.Host, error)
+
+type OpenframeMacOSHostsPendingWipeFunc func(ctx context.Context, hostUUID string, commandUUID string) ([]*fleet.Host, error)
+
+type OpenframeCheckMacOSWipeDeliveryFunc func(ctx context.Context, hostUUID string, commandUUID string) (send bool, canceled []*fleet.Host, err error)
+
+type OpenframeCancelLostMacOSCommandsFunc func(ctx context.Context, hostUUID string) ([]fleet.OpenframeMacOSLostCommands, error)
 
 type OpenframeRefuseSharedHardwareUUIDFunc func(ctx context.Context, hostID uint, hardwareUUID string) error
 
@@ -3443,6 +3457,9 @@ type DataStore struct {
 	OpenframeMDMWindowsPrepareEnrollmentFunc        OpenframeMDMWindowsPrepareEnrollmentFunc
 	OpenframeMDMWindowsPrepareEnrollmentFuncInvoked bool
 
+	OpenframeReleaseStaleHardwareUUIDFunc        OpenframeReleaseStaleHardwareUUIDFunc
+	OpenframeReleaseStaleHardwareUUIDFuncInvoked bool
+
 	OpenframeUpdateMDMWindowsEnrollmentHostFunc        OpenframeUpdateMDMWindowsEnrollmentHostFunc
 	OpenframeUpdateMDMWindowsEnrollmentHostFuncInvoked bool
 
@@ -3493,6 +3510,24 @@ type DataStore struct {
 
 	OpenframeReplaceWindowsRecoveryKeyFunc        OpenframeReplaceWindowsRecoveryKeyFunc
 	OpenframeReplaceWindowsRecoveryKeyFuncInvoked bool
+
+	OpenframeMacOSLockReachesHostFunc        OpenframeMacOSLockReachesHostFunc
+	OpenframeMacOSLockReachesHostFuncInvoked bool
+
+	OpenframeMacOSHostsPendingLockFunc        OpenframeMacOSHostsPendingLockFunc
+	OpenframeMacOSHostsPendingLockFuncInvoked bool
+
+	OpenframeUnlockMacOSHostsFunc        OpenframeUnlockMacOSHostsFunc
+	OpenframeUnlockMacOSHostsFuncInvoked bool
+
+	OpenframeMacOSHostsPendingWipeFunc        OpenframeMacOSHostsPendingWipeFunc
+	OpenframeMacOSHostsPendingWipeFuncInvoked bool
+
+	OpenframeCheckMacOSWipeDeliveryFunc        OpenframeCheckMacOSWipeDeliveryFunc
+	OpenframeCheckMacOSWipeDeliveryFuncInvoked bool
+
+	OpenframeCancelLostMacOSCommandsFunc        OpenframeCancelLostMacOSCommandsFunc
+	OpenframeCancelLostMacOSCommandsFuncInvoked bool
 
 	OpenframeRefuseSharedHardwareUUIDFunc        OpenframeRefuseSharedHardwareUUIDFunc
 	OpenframeRefuseSharedHardwareUUIDFuncInvoked bool
@@ -8357,11 +8392,18 @@ func (s *DataStore) OpenframeMDMWindowsEnrollmentTeamID(ctx context.Context, enr
 	return s.OpenframeMDMWindowsEnrollmentTeamIDFunc(ctx, enrollmentID)
 }
 
-func (s *DataStore) OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, hostUUID string, mdmDeviceHWID string, mdmDeviceID string, teamID uint) error {
+func (s *DataStore) OpenframeMDMWindowsPrepareEnrollment(ctx context.Context, hostID uint, hostUUID string, mdmDeviceHWID string, mdmDeviceID string, teamID uint) error {
 	s.mu.Lock()
 	s.OpenframeMDMWindowsPrepareEnrollmentFuncInvoked = true
 	s.mu.Unlock()
-	return s.OpenframeMDMWindowsPrepareEnrollmentFunc(ctx, hostUUID, mdmDeviceHWID, mdmDeviceID, teamID)
+	return s.OpenframeMDMWindowsPrepareEnrollmentFunc(ctx, hostID, hostUUID, mdmDeviceHWID, mdmDeviceID, teamID)
+}
+
+func (s *DataStore) OpenframeReleaseStaleHardwareUUID(ctx context.Context, hostID uint, mdmDeviceID string) error {
+	s.mu.Lock()
+	s.OpenframeReleaseStaleHardwareUUIDFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeReleaseStaleHardwareUUIDFunc(ctx, hostID, mdmDeviceID)
 }
 
 func (s *DataStore) OpenframeUpdateMDMWindowsEnrollmentHost(ctx context.Context, hostID uint, mdmDeviceID string) (bool, error) {
@@ -8481,6 +8523,48 @@ func (s *DataStore) OpenframeReplaceWindowsRecoveryKey(ctx context.Context, host
 	s.OpenframeReplaceWindowsRecoveryKeyFuncInvoked = true
 	s.mu.Unlock()
 	return s.OpenframeReplaceWindowsRecoveryKeyFunc(ctx, hostID)
+}
+
+func (s *DataStore) OpenframeMacOSLockReachesHost(ctx context.Context, hostID uint) (bool, error) {
+	s.mu.Lock()
+	s.OpenframeMacOSLockReachesHostFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeMacOSLockReachesHostFunc(ctx, hostID)
+}
+
+func (s *DataStore) OpenframeMacOSHostsPendingLock(ctx context.Context, hostUUID string, commandUUID string) ([]*fleet.Host, error) {
+	s.mu.Lock()
+	s.OpenframeMacOSHostsPendingLockFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeMacOSHostsPendingLockFunc(ctx, hostUUID, commandUUID)
+}
+
+func (s *DataStore) OpenframeUnlockMacOSHosts(ctx context.Context, hostUUID string) ([]*fleet.Host, error) {
+	s.mu.Lock()
+	s.OpenframeUnlockMacOSHostsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeUnlockMacOSHostsFunc(ctx, hostUUID)
+}
+
+func (s *DataStore) OpenframeMacOSHostsPendingWipe(ctx context.Context, hostUUID string, commandUUID string) ([]*fleet.Host, error) {
+	s.mu.Lock()
+	s.OpenframeMacOSHostsPendingWipeFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeMacOSHostsPendingWipeFunc(ctx, hostUUID, commandUUID)
+}
+
+func (s *DataStore) OpenframeCheckMacOSWipeDelivery(ctx context.Context, hostUUID string, commandUUID string) (send bool, canceled []*fleet.Host, err error) {
+	s.mu.Lock()
+	s.OpenframeCheckMacOSWipeDeliveryFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeCheckMacOSWipeDeliveryFunc(ctx, hostUUID, commandUUID)
+}
+
+func (s *DataStore) OpenframeCancelLostMacOSCommands(ctx context.Context, hostUUID string) ([]fleet.OpenframeMacOSLostCommands, error) {
+	s.mu.Lock()
+	s.OpenframeCancelLostMacOSCommandsFuncInvoked = true
+	s.mu.Unlock()
+	return s.OpenframeCancelLostMacOSCommandsFunc(ctx, hostUUID)
 }
 
 func (s *DataStore) OpenframeRefuseSharedHardwareUUID(ctx context.Context, hostID uint, hardwareUUID string) error {

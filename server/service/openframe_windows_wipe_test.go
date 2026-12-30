@@ -192,7 +192,7 @@ func TestOpenframeWipeWindowsHostErrors(t *testing.T) {
 		require.ErrorIs(t, f.wipe(nil), fleet.ErrMissingLicense)
 		require.Nil(t, f.cmd)
 	})
-	for _, platform := range []string{"darwin", "ubuntu", "ios", "chrome"} {
+	for _, platform := range []string{"ubuntu", "ios", "chrome"} {
 		t.Run(platform+" still needs Premium", func(t *testing.T) {
 			f := newOpenframeWindowsWipeFixture(t)
 			f.host.Platform = platform
@@ -471,7 +471,7 @@ func TestOpenframeWindowsWipesLostWithEnrollment(t *testing.T) {
 				ctx = fleet.NewOpenframeModeContext(ctx)
 			}
 			if tc.shared {
-				ctx = context.WithValue(openframeWithWindowsMDMTeam(ctx, teamID), openframeWindowsMDMEnrollHostCtxKey{}, "uuid-b")
+				ctx = context.WithValue(openframeWithWindowsMDMTeam(ctx, teamID), openframeWindowsMDMEnrollHostCtxKey{}, openframeEnrollingHost{id: 2, uuid: "uuid-b"})
 			} else {
 				var err error
 				ctx, err = svcImpl.openframeWindowsMDMEnrollContext(ctx, "node", fleet.WindowsMDMEnrollTypeProgrammatic, false)
@@ -483,7 +483,7 @@ func TestOpenframeWindowsWipesLostWithEnrollment(t *testing.T) {
 				removed = tc.removeErr == nil
 				return tc.removeErr
 			}
-			ds.OpenframeMDMWindowsPrepareEnrollmentFunc = func(context.Context, string, string, string, uint) error { return remove() }
+			ds.OpenframeMDMWindowsPrepareEnrollmentFunc = func(context.Context, uint, string, string, string, uint) error { return remove() }
 			ds.MDMWindowsDeleteEnrolledDeviceOnReenrollmentFunc = func(context.Context, string) error { return remove() }
 			ds.MDMWindowsDeleteEnrolledDeviceWithDeviceIDFunc = func(context.Context, string) error { return remove() }
 			var filter *fleet.OpenframeWindowsWipeFilter

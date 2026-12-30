@@ -39,8 +39,13 @@ nothing, and the migration leaves the table empty.
 
 fleetd that fails to enroll the PC in Windows MDM (not a Windows Server) sends the error to
 `POST /api/fleet/orbit/windows_mdm_enroll_error` with `{"enroll_error": "..."}`, authenticated by its orbit node key.
-fleetd sends the same error again at most once an hour, another error at once. The server keeps the first 255
-characters. Fleet servers without the endpoint answer 404, which fleetd logs.
+fleetd sends the same error again at most once an hour, another error at once. It sends only with a failed attempt, and
+failed attempts are up to an hour apart ([agent-windows-mdm-retry.md](agent-windows-mdm-retry.md)). The server keeps the
+first 255 characters. Fleet servers without the endpoint answer 404, which fleetd logs.
+
+Windows tells fleetd nothing of why Fleet refused an enrollment, only the code `0x80180008`. So Fleet itself records the
+reason of its refusal in `enroll_error`, starting with `Fleet refused the enrollment: `, and fleetd's report with that
+code does not replace it. A report with another error does.
 
 ## Check-in
 
